@@ -1,0 +1,11 @@
+[package]
+name = "pr-pick-rs"
+version = "0.1.0"
+edition = "2024"
+description = "Print the next open pull request to handle for rein pr-pick (Rust port of next-pr.sh)"
+license = "PolyForm-Shield-1.0.0"
+repository = "https://github.com/rein-pdm/pr-pick-rs"
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"

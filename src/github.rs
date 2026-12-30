@@ -1,0 +1,101 @@
+use serde::Deserialize;
+use std::{
+    collections::BTreeSet,
+    process::{Command, Stdio},
+};
+
+/// An open pull request that the picker may hand out.
+#[derive(Debug, Clone)]
+pub struct Candidate {
+    pub url: String,
+    pub updated: String,
+}
+
+/// One open pull request's base and head branch, for the stack order.
+#[derive(Debug, Clone)]
+pub struct Ref {
+    pub url: String,
+    pub base: String,
+    pub head: String,
+    pub cross: bool,
+}
+
+#[derive(Deserialize)]
+struct CandidateRow {
+    url: String,
+    #[serde(rename = "updatedAt")]
+    updated_at: String,
+    #[serde(rename = "isDraft", default)]
+    is_draft: bool,
+}
+
+#[derive(Deserialize)]
+struct RefRow {
+    url: String,
+    #[serde(rename = "baseRefName")]
+    base: String,
+    #[serde(rename = "headRefName")]
+    head: String,
+    #[serde(rename = "isCrossRepository", default)]
+    cross: bool,
+}
+
+/// Run `gh` and return its stdout, or `None` when it fails.
+fn gh(args: &[&str]) -> Option<Vec<u8>> {
+    let out = Command::new("gh")
+        .args(args)
+        .stderr(Stdio::inherit())
+        .output()
+        .ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+/// The open, non-draft pull requests of one target.
+pub fn list_candidates(target: &str) -> Result<Vec<Candidate>, String> {
+    let fail = || format!("next-pr.sh: gh failed for target {target}");
+    let out = if target.contains('/') {
+        gh(&["pr", "list", "-R", target, "--state", "open", "--limit", "1000", "--json", "url,isDraft,updatedAt"])
+    } else {
+        gh(&["search", "prs", "--owner", target, "--state", "open", "--draft=false", "--limit", "1000", "--json", "url,updatedAt"])
+    }
+    .ok_or_else(fail)?;
+    let rows: Vec<CandidateRow> = serde_json::from_slice(&out).map_err(|_| fail())?;
+    Ok(rows
+        .into_iter()
+        .filter(|r| !r.is_draft)
+        .map(|r| Candidate { url: r.url, updated: r.updated_at })
+        .collect())
+}
+
+/// The open pull requests of one repository, with their branches.
+pub fn list_refs(repo: &str) -> Result<Vec<Ref>, String> {
+    let fail = || format!("next-pr.sh: gh failed for repo {repo}");
+    let out = gh(&["pr", "list", "-R", repo, "--state", "open", "--limit", "1000", "--json", "url,baseRefName,headRefName,isCrossRepository"])
+        .ok_or_else(fail)?;
+    let rows: Vec<RefRow> = serde_json::from_slice(&out).map_err(|_| fail())?;
+    Ok(rows
+        .into_iter()
+        .map(|r| Ref { url: r.url, base: r.base, head: r.head, cross: r.cross })
+        .collect())
+}
+
+/// The `owner/repo` part of a pull request URL, or `None` for another URL.
+pub fn repo_of_pr_url(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://github.com/")?;
+    let mut parts = rest.splitn(3, '/');
+    let owner = parts.next()?;
+    let name = parts.next()?;
+    if !parts.next()?.starts_with("pull/") {
+        return None;
+    }
+    Some(&rest[..owner.len() + 1 + name.len()])
+}
+
+/// Every repository that the candidates belong to, sorted.
+pub fn repos_of(candidates: &[Candidate]) -> BTreeSet<String> {
+    candidates
+        .iter()
+        .filter_map(|c| repo_of_pr_url(&c.url))
+        .map(str::to_string)
+        .collect()
+}
