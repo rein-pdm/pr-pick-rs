@@ -25,11 +25,11 @@ pub fn open() -> Result<Files, String> {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join(".config/rein/project-cleanup"));
-    fs::create_dir_all(&dir).map_err(|e| format!("next-pr: {}: {e}", dir.display()))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("pr-pick-rs: {}: {e}", dir.display()))?;
 
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|e| format!("next-pr: clock: {e}"))?
+        .map_err(|e| format!("pr-pick-rs: clock: {e}"))?
         .as_secs();
     let mut day = utc_day(now);
     // shortcut: a run with no record for 6 hours counts as over, upgrade when a pass can wait longer than that between records.
@@ -50,7 +50,7 @@ pub fn open() -> Result<Files, String> {
     };
     for path in [&files.state, &files.at, &files.ready] {
         if !path.exists() {
-            fs::write(path, "{}").map_err(|e| format!("next-pr: {}: {e}", path.display()))?;
+            fs::write(path, "{}").map_err(|e| format!("pr-pick-rs: {}: {e}", path.display()))?;
         }
     }
     Ok(files)
@@ -66,19 +66,19 @@ fn modified_within(path: &Path, limit: Duration) -> bool {
 
 /// Read a state file. It must hold one JSON object.
 pub fn read(path: &Path) -> Result<Json, String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("next-pr: {}: {e}", path.display()))?;
+    let text = fs::read_to_string(path).map_err(|e| format!("pr-pick-rs: {}: {e}", path.display()))?;
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(map)) => Ok(map),
-        _ => Err(format!("next-pr: {} is not a JSON object", path.display())),
+        _ => Err(format!("pr-pick-rs: {} is not a JSON object", path.display())),
     }
 }
 
 /// Write a state file through a temporary file, so a crash never leaves half a file.
 pub fn write(path: &Path, map: &Json) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
-    let text = serde_json::to_string(map).map_err(|e| format!("next-pr: {e}"))?;
-    fs::write(&tmp, text).map_err(|e| format!("next-pr: {}: {e}", tmp.display()))?;
-    fs::rename(&tmp, path).map_err(|e| format!("next-pr: {}: {e}", path.display()))
+    let text = serde_json::to_string(map).map_err(|e| format!("pr-pick-rs: {e}"))?;
+    fs::write(&tmp, text).map_err(|e| format!("pr-pick-rs: {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|e| format!("pr-pick-rs: {}: {e}", path.display()))
 }
 
 /// The UTC calendar day of a Unix time, as `YYYY-MM-DD`.

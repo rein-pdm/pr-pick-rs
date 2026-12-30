@@ -2,7 +2,7 @@
 name = "pr-pick-rs"
 version = "0.1.0"
 edition = "2024"
-description = "Print the next open pull request to handle for rein pr-pick (Rust port of next-pr.sh)"
+description = "Print the next open pull request to handle for rein pr-pick"
 license = "PolyForm-Shield-1.0.0"
 repository = "https://github.com/rein-pdm/pr-pick-rs"
 
