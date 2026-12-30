@@ -50,16 +50,24 @@ fn gh(args: &[&str]) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
+/// Parse gh's JSON rows. Empty output counts as no rows, as jq did.
+fn parse_rows<T: serde::de::DeserializeOwned>(out: &[u8]) -> Result<Vec<T>, serde_json::Error> {
+    if out.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Vec::new());
+    }
+    serde_json::from_slice(out)
+}
+
 /// The open, non-draft pull requests of one target.
 pub fn list_candidates(target: &str) -> Result<Vec<Candidate>, String> {
-    let fail = || format!("next-pr.sh: gh failed for target {target}");
+    let fail = || format!("pr-pick-rs: gh failed for target {target}");
     let out = if target.contains('/') {
         gh(&["pr", "list", "-R", target, "--state", "open", "--limit", "1000", "--json", "url,isDraft,updatedAt"])
     } else {
         gh(&["search", "prs", "--owner", target, "--state", "open", "--draft=false", "--limit", "1000", "--json", "url,updatedAt"])
     }
     .ok_or_else(fail)?;
-    let rows: Vec<CandidateRow> = serde_json::from_slice(&out).map_err(|_| fail())?;
+    let rows: Vec<CandidateRow> = parse_rows(&out).map_err(|_| fail())?;
     Ok(rows
         .into_iter()
         .filter(|r| !r.is_draft)
@@ -69,10 +77,10 @@ pub fn list_candidates(target: &str) -> Result<Vec<Candidate>, String> {
 
 /// The open pull requests of one repository, with their branches.
 pub fn list_refs(repo: &str) -> Result<Vec<Ref>, String> {
-    let fail = || format!("next-pr.sh: gh failed for repo {repo}");
+    let fail = || format!("pr-pick-rs: gh failed for repo {repo}");
     let out = gh(&["pr", "list", "-R", repo, "--state", "open", "--limit", "1000", "--json", "url,baseRefName,headRefName,isCrossRepository"])
         .ok_or_else(fail)?;
-    let rows: Vec<RefRow> = serde_json::from_slice(&out).map_err(|_| fail())?;
+    let rows: Vec<RefRow> = parse_rows(&out).map_err(|_| fail())?;
     Ok(rows
         .into_iter()
         .map(|r| Ref { url: r.url, base: r.base, head: r.head, cross: r.cross })

@@ -81,11 +81,11 @@ pub fn next(
                 ranked.push(Ranked { pick: Pick { pr: url.into(), pass: "1".into(), retry: false }, rank: 1 });
                 continue;
             }
-            Some(v) => v.as_str().ok_or_else(|| format!("next-pr.sh: state of {url} is not a string"))?,
+            Some(v) => v.as_str().ok_or_else(|| format!("pr-pick-rs: state of {url} is not a string"))?,
         };
 
         if let Some(n) = entry.strip_prefix("reviewed:") {
-            let n: u64 = n.parse().map_err(|_| format!("next-pr.sh: bad pass count in {entry}"))?;
+            let n: u64 = n.parse().map_err(|_| format!("pr-pick-rs: bad pass count in {entry}"))?;
             let rank = if ready.contains(url) {
                 -1
             } else {

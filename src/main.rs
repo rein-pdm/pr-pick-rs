@@ -1,4 +1,4 @@
-//! Rust port of pr-pick's `next-pr.sh`: print the next open pull request to handle.
+//! Print the next open pull request to handle for rein pr-pick.
 
 mod github;
 mod pick;
@@ -25,7 +25,7 @@ struct Output {
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
-        eprintln!("usage: next-pr.sh <owner|owner/repo>...");
+        eprintln!("usage: pr-pick-rs <owner|owner/repo>...");
         return ExitCode::from(2);
     }
     match run(&args) {

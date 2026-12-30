@@ -18,7 +18,7 @@ pub fn normalize(raw: &str) -> Result<String, String> {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
     };
     if parts.len() > 2 || !parts.iter().all(valid_part) {
-        return Err(format!("next-pr.sh: bad target {raw}"));
+        return Err(format!("pr-pick-rs: bad target {raw}"));
     }
     Ok(t.to_string())
 }

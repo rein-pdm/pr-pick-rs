@@ -1,7 +1,7 @@
 # pr-pick-rs
 
-Rust port of the rein pr-pick `next-pr.sh` script. It prints the next open,
-non-draft pull request to handle for one or more GitHub owners or repositories.
+It prints the next open, non-draft pull request to handle for one or more GitHub
+owners or repositories. It is the picker of the rein pr-pick program.
 
 ## Usage
 
@@ -27,6 +27,10 @@ It needs the GitHub CLI (`gh`) on `PATH`, and `bash` for the pr-handling
 cargo build --release
 cargo test
 ```
+
+`tests/picker.rs` runs the binary against a stub `gh` and a stub `pr-state.sh`.
+It covers the pick order, stacks, retries, bad targets, failed `gh` calls and the
+merge-ready cache.
 
 ## License
 
