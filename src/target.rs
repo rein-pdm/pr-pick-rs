@@ -1,4 +1,4 @@
-use crate::error::Error;
+use crate::error::{Error, Shared};
 
 /// Turn a target (owner, owner/repo, or GitHub URL) into `owner` or `owner/repo`.
 pub fn normalize(raw: &str) -> Result<String, Error> {
@@ -20,7 +20,7 @@ pub fn normalize(raw: &str) -> Result<String, Error> {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
     };
     if parts.len() > 2 || !parts.iter().all(valid_part) {
-        return Err(Error::BadTarget { target: raw.to_string() });
+        return Err(Shared::BadTarget { target: raw.to_string() }.into());
     }
     Ok(t.to_string())
 }

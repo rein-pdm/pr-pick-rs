@@ -1,4 +1,4 @@
-use crate::error::{Error, GhOf};
+use crate::error::{Error, Shared};
 use serde::Deserialize;
 use std::{
     collections::BTreeSet,
@@ -41,14 +41,18 @@ struct RefRow {
     cross: bool,
 }
 
-/// Run `gh` and return its stdout, or `None` when it fails.
-fn gh(args: &[&str]) -> Option<Vec<u8>> {
+/// Run `gh` and return its stdout, or an error when it fails.
+fn gh(args: &[&str], target: &str) -> Result<Vec<u8>, Shared> {
+    let failed = |detail: String| Shared::Gh { target: target.to_string(), detail };
     let out = Command::new("gh")
         .args(args)
         .stderr(Stdio::inherit())
         .output()
-        .ok()?;
-    out.status.success().then_some(out.stdout)
+        .map_err(|e| failed(e.to_string()))?;
+    if !out.status.success() {
+        return Err(failed(out.status.to_string()));
+    }
+    Ok(out.stdout)
 }
 
 /// Parse gh's JSON rows. Empty output counts as no rows, as jq did.
@@ -61,14 +65,13 @@ fn parse_rows<T: serde::de::DeserializeOwned>(out: &[u8]) -> Result<Vec<T>, serd
 
 /// The open, non-draft pull requests of one target.
 pub fn list_candidates(target: &str) -> Result<Vec<Candidate>, Error> {
-    let of = || GhOf::Target(target.to_string());
     let out = if target.contains('/') {
-        gh(&["pr", "list", "-R", target, "--state", "open", "--limit", "1000", "--json", "url,isDraft,updatedAt"])
+        gh(&["pr", "list", "-R", target, "--state", "open", "--limit", "1000", "--json", "url,isDraft,updatedAt"], target)
     } else {
-        gh(&["search", "prs", "--owner", target, "--state", "open", "--draft=false", "--limit", "1000", "--json", "url,updatedAt"])
-    }
-    .ok_or_else(|| Error::Gh { of: of() })?;
-    let rows: Vec<CandidateRow> = parse_rows(&out).map_err(|source| Error::GhParse { of: of(), source })?;
+        gh(&["search", "prs", "--owner", target, "--state", "open", "--draft=false", "--limit", "1000", "--json", "url,updatedAt"], target)
+    }?;
+    let rows: Vec<CandidateRow> =
+        parse_rows(&out).map_err(|source| Shared::GhParse { target: target.to_string(), source })?;
     Ok(rows
         .into_iter()
         .filter(|r| !r.is_draft)
@@ -78,10 +81,11 @@ pub fn list_candidates(target: &str) -> Result<Vec<Candidate>, Error> {
 
 /// The open pull requests of one repository, with their branches.
 pub fn list_refs(repo: &str) -> Result<Vec<Ref>, Error> {
-    let of = || GhOf::Repo(repo.to_string());
-    let out = gh(&["pr", "list", "-R", repo, "--state", "open", "--limit", "1000", "--json", "url,baseRefName,headRefName,isCrossRepository"])
-        .ok_or_else(|| Error::Gh { of: of() })?;
-    let rows: Vec<RefRow> = parse_rows(&out).map_err(|source| Error::GhParse { of: of(), source })?;
+    let failed = |source| Error::Refs { repo: repo.to_string(), source };
+    let out = gh(&["pr", "list", "-R", repo, "--state", "open", "--limit", "1000", "--json", "url,baseRefName,headRefName,isCrossRepository"], repo)
+        .map_err(failed)?;
+    let rows: Vec<RefRow> =
+        parse_rows(&out).map_err(|source| failed(Shared::GhParse { target: repo.to_string(), source }))?;
     Ok(rows
         .into_iter()
         .map(|r| Ref { url: r.url, base: r.base, head: r.head, cross: r.cross })

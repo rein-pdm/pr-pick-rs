@@ -379,7 +379,8 @@ fn unusable_state_folder_fails_with_no_stdout() {
     fs::write(sb.dir.join("file"), "").unwrap();
     let state = sb.dir.join("file/state");
     let out = run_with(&sb, &["o"], &[("REIN_PROJECT_CLEANUP_STATE", state.to_str().unwrap())]);
-    assert_fails(&out, &format!("pr-pick-rs: {}: Not a directory (os error 20)", state.display()));
+    let cause = fs::create_dir_all(&state).unwrap_err();
+    assert_fails(&out, &format!("pr-pick-rs: {}: {cause}", state.display()));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use crate::error::Error;
+use crate::error::{Error, Shared};
 use serde_json::{Map, Value};
 use std::{
     env, fs,
@@ -26,11 +26,11 @@ pub fn open() -> Result<Files, Error> {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join(".config/rein/project-cleanup"));
-    fs::create_dir_all(&dir).map_err(|source| Error::Io { path: dir.clone(), source })?;
+    fs::create_dir_all(&dir).map_err(|source| Error::io(dir.clone(), source))?;
 
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|source| Error::Clock { source })?
+        .map_err(|source| Shared::Clock { source })?
         .as_secs();
     let mut day = utc_day(now);
     // shortcut: a run with no record for 6 hours counts as over, upgrade when a pass can wait longer than that between records.
@@ -51,7 +51,7 @@ pub fn open() -> Result<Files, Error> {
     };
     for path in [&files.state, &files.at, &files.ready] {
         if !path.exists() {
-            fs::write(path, "{}").map_err(|source| Error::Io { path: path.to_path_buf(), source })?;
+            fs::write(path, "{}").map_err(|source| Error::io(path.to_path_buf(), source))?;
         }
     }
     Ok(files)
@@ -67,10 +67,12 @@ fn modified_within(path: &Path, limit: Duration) -> bool {
 
 /// Read a state file. It must hold one JSON object.
 pub fn read(path: &Path) -> Result<Json, Error> {
-    let text = fs::read_to_string(path).map_err(|source| Error::Io { path: path.to_path_buf(), source })?;
+    let text = fs::read_to_string(path).map_err(|source| Error::io(path.to_path_buf(), source))?;
+    let not_object = |detail: String| Shared::NotObject { path: path.display().to_string(), detail }.into();
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(map)) => Ok(map),
-        _ => Err(Error::NotObject { path: path.to_path_buf() }),
+        Ok(_) => Err(not_object("expected a JSON object".to_string())),
+        Err(e) => Err(not_object(format!("line {} column {}", e.line(), e.column()))),
     }
 }
 
@@ -78,8 +80,8 @@ pub fn read(path: &Path) -> Result<Json, Error> {
 pub fn write(path: &Path, map: &Json) -> Result<(), Error> {
     let tmp = path.with_extension("tmp");
     let text = serde_json::to_string(map).map_err(|source| Error::Json { source })?;
-    fs::write(&tmp, text).map_err(|source| Error::Io { path: tmp.clone(), source })?;
-    fs::rename(&tmp, path).map_err(|source| Error::Io { path: path.to_path_buf(), source })
+    fs::write(&tmp, text).map_err(|source| Error::io(tmp.clone(), source))?;
+    fs::rename(&tmp, path).map_err(|source| Error::io(path.to_path_buf(), source))
 }
 
 /// The UTC calendar day of a Unix time, as `YYYY-MM-DD`.
