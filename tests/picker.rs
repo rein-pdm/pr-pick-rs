@@ -25,9 +25,16 @@ case "$*" in
 esac
 "#;
 
-/// A stub pr-state.sh: task "merge" for each url listed in $READY_FILE.
+/// A stub pr-state.sh: task "merge" for each url listed in $READY_FILE, and
+/// failure for each url listed in $FAILED_FILE. It logs its start and end in $EVENTS_FILE.
 const PR_STATE_STUB: &str = r#"#!/bin/sh
 echo "$1" >> "$CALLS_FILE"
+echo "start $1" >> "$EVENTS_FILE"
+sleep 0.05
+echo "end $1" >> "$EVENTS_FILE"
+if grep -qxF "$1" "$FAILED_FILE"; then
+  exit 1
+fi
 if grep -qxF "$1" "$READY_FILE"; then
   echo '{"task":"merge","review":"agent approved"}'
 else
@@ -71,12 +78,24 @@ struct Fixture {
     urls: Vec<(String, String)>,
     ready: Vec<String>,
     refs: Vec<(String, String, String, bool)>,
+    cache: Vec<(String, String, String)>,
+    failed: Vec<String>,
 }
 
 impl Fixture {
     /// `state` maps a pull request url to its state text, as the state file does.
     fn new(state: &[(String, &str)]) -> Self {
-        Fixture { state: obj(state), at: json!({}), urls: vec![], ready: vec![], refs: vec![] }
+        Fixture { state: obj(state), at: json!({}), urls: vec![], ready: vec![], refs: vec![], cache: vec![], failed: vec![] }
+    }
+    /// Ready-cache entries: the url, the update time it was checked at, and its task.
+    fn cache(mut self, entries: &[(String, &str, &str)]) -> Self {
+        self.cache = entries.iter().map(|(u, t, k)| (u.clone(), t.to_string(), k.to_string())).collect();
+        self
+    }
+    /// Pull requests whose state check fails.
+    fn failed(mut self, urls: &[String]) -> Self {
+        self.failed = urls.to_vec();
+        self
     }
     fn at(mut self, at: &[(String, &str)]) -> Self {
         self.at = obj(at);
@@ -114,6 +133,10 @@ impl Fixture {
             .collect();
         write_json(&sb.dir.join("refs.json"), &Value::Array(refs));
         fs::write(sb.dir.join("ready"), self.ready.iter().map(|u| format!("{u}\n")).collect::<String>()).unwrap();
+        fs::write(sb.dir.join("failed"), self.failed.iter().map(|u| format!("{u}\n")).collect::<String>()).unwrap();
+        let cache: Map<String, Value> =
+            self.cache.iter().map(|(u, t, k)| (u.clone(), json!({"t": t, "task": k}))).collect();
+        write_json(&state.join(format!("{day}.ready.json")), &Value::Object(cache));
     }
 }
 
@@ -143,9 +166,19 @@ fn run(sb: &Sandbox, targets: &[&str]) -> Output {
         .env("STUB_URLS", sb.dir.join("urls.json"))
         .env("STUB_REFS", sb.dir.join("refs.json"))
         .env("READY_FILE", sb.dir.join("ready"))
+        .env("FAILED_FILE", sb.dir.join("failed"))
         .env("CALLS_FILE", sb.dir.join("calls"))
+        .env("EVENTS_FILE", sb.dir.join("events"))
         .output()
         .unwrap()
+}
+
+fn read_lines(path: &PathBuf) -> Vec<String> {
+    fs::read_to_string(path).unwrap().lines().map(str::to_string).collect()
+}
+
+fn read_json(path: &PathBuf) -> Value {
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
 /// Write the fixture, pick for owner `o`, and return the pick.
@@ -376,6 +409,69 @@ fn merge_ready_check_is_cached_by_update_time() {
     let calls_after_second = fs::read_to_string(sb.dir.join("calls")).unwrap().lines().count();
     assert_eq!(calls_after_first, 1);
     assert_eq!(calls_after_second, calls_after_first);
+}
+
+#[test]
+fn many_checks_run_eight_at_a_time_with_the_same_result() {
+    const UPDATED: &str = "2026-01-02T00:00:00Z";
+    // 1-40: stale, ready. 41-80: stale, not ready. 81-100: stale, check fails.
+    // 81-90 also have a stale "merge" entry, which must not count. 101-120: fresh cache.
+    // 81-90 are listed twice, as overlapping targets list them.
+    let state: Vec<(String, &str)> = (1..=120).map(|n| st(n, "reviewed:1")).collect();
+    let urls: Vec<(String, &str)> = (81..=90).chain(1..=120).map(|n| (url(n), UPDATED)).collect();
+    let stale_cache: Vec<(String, &str, &str)> = (81..=90).map(|n| (url(n), OLD, "merge")).collect();
+    let fresh_cache: Vec<(String, &str, &str)> =
+        (101..=120).map(|n| (url(n), UPDATED, if n <= 110 { "merge" } else { "review" })).collect();
+    let fx = Fixture::new(&state)
+        .urls(&urls)
+        .ready(&(1..=40).map(url).collect::<Vec<_>>())
+        .failed(&(81..=100).map(url).collect::<Vec<_>>())
+        .cache(&[stale_cache, fresh_cache].concat());
+
+    let sb = Sandbox::new();
+    fx.write(&sb);
+    let out = run(&sb, &["o"]);
+    assert!(out.status.success(), "picker failed: {}", String::from_utf8_lossy(&out.stderr));
+    let pick: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(pick, pick_json(&url(1), "2", false));
+
+    // One check per stale URL, and none for the fresh cache.
+    let mut calls = read_lines(&sb.dir.join("calls"));
+    calls.sort();
+    let mut stale: Vec<String> = (1..=100).map(url).collect();
+    stale.sort();
+    assert_eq!(calls, stale);
+
+    // Checks overlap, and never more than 8 run at once.
+    let (mut now, mut peak) = (0, 0);
+    for line in read_lines(&sb.dir.join("events")) {
+        match line.split_once(' ') {
+            Some(("start", _)) => now += 1,
+            Some(("end", _)) => now -= 1,
+            _ => {}
+        }
+        peak = peak.max(now);
+    }
+    assert!(peak > 1, "checks did not overlap");
+    assert!(peak <= 8, "{peak} checks ran at once");
+
+    // The cache holds the checked results, and the untouched entries.
+    let mut expected = Map::new();
+    for n in 1..=40 {
+        expected.insert(url(n), json!({"t": UPDATED, "task": "merge"}));
+    }
+    for n in 41..=80 {
+        expected.insert(url(n), json!({"t": UPDATED, "task": "review"}));
+    }
+    for n in 81..=90 {
+        expected.insert(url(n), json!({"t": OLD, "task": "merge"}));
+    }
+    for n in 101..=120 {
+        let task = if n <= 110 { "merge" } else { "review" };
+        expected.insert(url(n), json!({"t": UPDATED, "task": task}));
+    }
+    let cache = sb.dir.join("state").join(format!("{}.ready.json", today()));
+    assert_eq!(read_json(&cache), Value::Object(expected));
 }
 
 fn fx_empty() -> Fixture {
