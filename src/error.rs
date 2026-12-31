@@ -13,6 +13,8 @@ pub enum Error {
     NotString { url: String },
     #[error("pr-pick-rs: bad pass count in the state of {url}, fix or remove its entry in today's state file (E_BAD_PASS): {entry}")]
     BadPass { url: String, entry: String },
+    #[error("pr-pick-rs: {path} is not a valid {what}. Fix the file, or delete it ({on_delete}) (E_CACHE_NOT_OBJECT): {detail}")]
+    BadCache { path: String, what: &'static str, on_delete: &'static str, detail: String },
 }
 
 // Not `#[from]`: that makes the getter's error, which names the getter, the `source()`.
@@ -35,6 +37,7 @@ impl Error {
             Error::Json { .. } => "E_JSON",
             Error::NotString { .. } => "E_STATE_NOT_STRING",
             Error::BadPass { .. } => "E_BAD_PASS",
+            Error::BadCache { .. } => "E_CACHE_NOT_OBJECT",
         }
     }
 }
@@ -104,6 +107,11 @@ mod tests {
                 Error::BadPass { url: "/u".into(), entry: "reviewed:x".into() },
                 "E_BAD_PASS",
                 "pr-pick-rs: bad pass count in the state of /u, fix or remove its entry in today's state file (E_BAD_PASS): reviewed:x".to_string(),
+            ),
+            (
+                Error::BadCache { path: "/c".into(), what: "ready cache", on_delete: "d", detail: "x".into() },
+                "E_CACHE_NOT_OBJECT",
+                "pr-pick-rs: /c is not a valid ready cache. Fix the file, or delete it (d) (E_CACHE_NOT_OBJECT): x".to_string(),
             ),
         ];
         for (err, code, line) in cases {

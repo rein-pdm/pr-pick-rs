@@ -56,7 +56,7 @@ fn run(args: &[String]) -> Result<Output, error::Error> {
     }
 
     let state_map = state::read(&files.state)?;
-    let mut ready_map = state::read(&files.ready)?;
+    let mut ready_map = state::read_cache(&files.ready, "ready cache", "its cached merge checks are lost, the picker checks again")?;
     let pr_state = pr_state_script();
     let mut ready = HashSet::new();
     for c in &lines {
@@ -86,7 +86,7 @@ fn run(args: &[String]) -> Result<Output, error::Error> {
         }
     }
 
-    let at_map = state::read(&files.at)?;
+    let at_map = state::read_cache(&files.at, "record of seen update times", "the picker forgets which updates it already saw")?;
     Ok(match pick::next(&lines, &state_map, &at_map, &ready, &refs)? {
         Some(p) => Output { pr: p.pr, pass: p.pass, retry: p.retry, none: false },
         None => Output { pr: "-".into(), pass: "0".into(), retry: false, none: true },

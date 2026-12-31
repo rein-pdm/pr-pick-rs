@@ -407,6 +407,19 @@ fn state_that_is_not_an_object_fails_with_no_stdout() {
 }
 
 #[test]
+fn bad_ready_file_fails_with_its_own_line() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    let path = sb.dir.join("state").join(format!("{}.ready.json", today()));
+    fs::write(&path, "[]").unwrap();
+    let out = run(&sb, &["o"]);
+    assert_fails(&out, &format!(
+        "pr-pick-rs: {} is not a valid ready cache. Fix the file, or delete it (its cached merge checks are lost, the picker checks again) (E_CACHE_NOT_OBJECT): expected a JSON object",
+        path.display()
+    ));
+}
+
+#[test]
 fn state_entry_that_is_not_a_string_fails_with_no_stdout() {
     let sb = Sandbox::new();
     fx_empty().urls(&[old(1)]).write(&sb);

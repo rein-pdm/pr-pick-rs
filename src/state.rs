@@ -70,6 +70,14 @@ pub fn read(path: &Path) -> Result<Json, Error> {
     Ok(state::read(path, "record of picks")?)
 }
 
+/// Read a cache file. A bad file gets its own line that names the file kind and what a delete loses.
+pub fn read_cache(path: &Path, what: &'static str, on_delete: &'static str) -> Result<Json, Error> {
+    state::read(path, what).map_err(|error| match error {
+        Shared::NotObject { path, detail, .. } => Error::BadCache { path, what, on_delete, detail },
+        other => other.into(),
+    })
+}
+
 /// Write a state file through a temporary file, so a crash never leaves half a file.
 pub fn write(path: &Path, map: &Json) -> Result<(), Error> {
     let tmp = path.with_extension("tmp");
