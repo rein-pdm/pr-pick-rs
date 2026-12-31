@@ -48,11 +48,11 @@ fn run(args: &[String]) -> Result<Output, String> {
 
     let mut lines = Vec::new();
     for t in &targets {
-        lines.extend(github::list_candidates(t)?);
+        lines.extend(github::list_candidates(t).map_err(|e| e.to_string())?);
     }
     let mut refs = Vec::new();
     for repo in github::repos_of(&lines) {
-        refs.extend(github::list_refs(&repo)?);
+        refs.extend(github::list_refs(&repo).map_err(|e| e.to_string())?);
     }
 
     let state_map = state::read(&files.state).map_err(|e| e.to_string())?;

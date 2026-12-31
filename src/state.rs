@@ -87,8 +87,12 @@ pub fn read(path: &Path) -> Result<Json, Error> {
     let text = fs::read_to_string(path).map_err(|source| io_err(path, source))?;
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(map)) => Ok(map),
-        _ => Err(Error::StateNotObject {
+        Ok(_) => Err(Error::StateNotObject {
             path: path.to_path_buf(),
+        }),
+        Err(source) => Err(Error::StateParse {
+            path: path.to_path_buf(),
+            source,
         }),
     }
 }

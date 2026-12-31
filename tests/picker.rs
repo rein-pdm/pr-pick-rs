@@ -19,7 +19,7 @@ const OLD: &str = "2000-01-01T00:00:00Z";
 /// is set, and records its arguments in $GH_ARGS.
 const GH_STUB: &str = r#"#!/bin/sh
 [ -z "${GH_ARGS:-}" ] || echo "$*" >> "$GH_ARGS"
-[ -z "${STUB_FAIL:-}" ] || exit 1
+[ -z "${STUB_FAIL:-}" ] || { echo "gh: first" >&2; echo "gh: second" >&2; exit 1; }
 case "$*" in
   *baseRefName*) cat "$STUB_REFS";;
   *) cat "$STUB_URLS";;
@@ -507,4 +507,66 @@ fn empty_home_fails_when_default_state_folder_is_needed() {
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("HOME is not set"));
+}
+
+#[test]
+fn gh_failure_keeps_its_stderr_on_one_line() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    let out = run_with(&sb, &["o"], |c| {
+        c.env("STUB_FAIL", "1");
+    });
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(stderr.lines().count(), 1, "stderr: {stderr}");
+    assert!(stderr.contains("gh failed for o"), "stderr: {stderr}");
+    assert!(stderr.contains("gh: first gh: second"), "stderr: {stderr}");
+}
+
+#[test]
+fn missing_gh_keeps_its_cause() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    let out = run_with(&sb, &["o"], |c| {
+        c.env("PATH", sb.dir.join("no-such-dir"));
+    });
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("cannot run gh for o"), "stderr: {stderr}");
+}
+
+#[test]
+fn gh_invalid_json_keeps_its_cause() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    fs::write(sb.dir.join("bad.json"), "[{oops").unwrap();
+    let out = run_with(&sb, &["o"], |c| {
+        c.env("STUB_URLS", sb.dir.join("bad.json"));
+    });
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("gh printed invalid JSON for o"), "stderr: {stderr}");
+}
+
+#[test]
+fn bad_state_file_names_the_file() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    let state_file = sb.dir.join(format!("state/{}.json", today()));
+    fs::write(&state_file, "{bad").unwrap();
+    let out = run(&sb, &["o"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains(".json is not valid JSON"), "stderr: {stderr}");
+    // The serde cause is kept: the message names the line and column.
+    assert!(stderr.contains("line 1"), "stderr: {stderr}");
+
+    fs::write(&state_file, "[1]").unwrap();
+    let out = run(&sb, &["o"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains(".json is not a JSON object"), "stderr: {stderr}");
 }

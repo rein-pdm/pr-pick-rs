@@ -7,6 +7,24 @@ use thiserror::Error as ThisError;
 pub enum Error {
     #[error("HOME is not set. Set HOME, or set REIN_PROJECT_CLEANUP_STATE and REIN_PR_STATE_SH")]
     NoHome,
+    #[error("cannot run gh for {target}: {source}. Install the GitHub CLI and put gh on PATH")]
+    GhSpawn {
+        target: String,
+        source: std::io::Error,
+    },
+    #[error(
+        "gh failed for {target} ({status}): {stderr}. Run `gh auth status`, then check the target"
+    )]
+    GhFailed {
+        target: String,
+        status: std::process::ExitStatus,
+        stderr: String,
+    },
+    #[error("gh printed invalid JSON for {target}: {source}. Update the GitHub CLI")]
+    GhParse {
+        target: String,
+        source: serde_json::Error,
+    },
     #[error("cannot use {}: {source}. Check that the path exists and that it can be read and written", path.display())]
     Io {
         path: PathBuf,
@@ -14,6 +32,11 @@ pub enum Error {
     },
     #[error("system clock is before 1970: {source}. Set the clock to the current time")]
     Clock { source: std::time::SystemTimeError },
+    #[error("{} is not valid JSON: {source}. Fix the file, or delete it to start the day again", path.display())]
+    StateParse {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
     #[error("{} is not a JSON object. Expected {{\"<pull request url>\": value}}. Fix the file, or delete it to start the day again", path.display())]
     StateNotObject { path: PathBuf },
     #[error("cannot encode state for {}: {source}", path.display())]
@@ -36,7 +59,9 @@ impl Error {
             Error::NoHome => "E_NO_HOME",
             Error::Io { .. } | Error::Encode { .. } => "E_IO",
             Error::Clock { .. } => "E_CLOCK",
-            Error::StateNotObject { .. } => "E_STATE_NOT_OBJECT",
+            Error::StateNotObject { .. } | Error::StateParse { .. } => "E_STATE_NOT_OBJECT",
+            Error::GhSpawn { .. } | Error::GhFailed { .. } => "E_GH",
+            Error::GhParse { .. } => "E_GH_PARSE",
             Error::PrState { .. } => "E_PR_STATE",
         }
     }
