@@ -26,10 +26,6 @@ struct Output {
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    if args.is_empty() {
-        let _ = writeln!(io::stderr(), "usage: pr-pick-rs <owner|owner/repo>...");
-        return ExitCode::from(2);
-    }
     match run(&args) {
         Ok(out) => {
             println!("{}", serde_json::to_string_pretty(&out).expect("output serializes"));
@@ -37,12 +33,15 @@ fn main() -> ExitCode {
         }
         Err(err) => {
             let _ = writeln!(io::stderr(), "{err}");
-            ExitCode::from(1)
+            ExitCode::from(if matches!(err, error::Error::Shared(error::Shared::Usage)) { 2 } else { 1 })
         }
     }
 }
 
 fn run(args: &[String]) -> Result<Output, error::Error> {
+    if args.is_empty() {
+        return Err(error::Shared::Usage.into());
+    }
     let targets = args.iter().map(|a| target::normalize(a)).collect::<Result<Vec<_>, _>>()?;
     let files = state::open()?;
 

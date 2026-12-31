@@ -450,6 +450,11 @@ fn bad_pass_count_fails_with_no_stdout() {
 fn no_target_is_a_usage_error() {
     let out = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs")).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty(), "stdout was not empty");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "pr-pick-rs: no target given, pass at least one owner or owner/repo (E_USAGE)\n"
+    );
 }
 
 #[test]
