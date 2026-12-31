@@ -1,6 +1,7 @@
+use crate::error::Error;
 use serde_json::{Map, Value};
 use std::{
-    env, fs,
+    env, fs, io,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -14,32 +15,33 @@ pub struct Files {
     pub ready: PathBuf,
 }
 
-pub fn home() -> PathBuf {
-    env::var("HOME").map(PathBuf::from).unwrap_or_default()
+/// The user's home folder. Only the default state paths need it.
+pub fn home() -> Result<PathBuf, Error> {
+    match env::var_os("HOME").filter(|h| !h.is_empty()) {
+        Some(h) => Ok(PathBuf::from(h)),
+        None => Err(Error::NoHome),
+    }
 }
 
 /// Open the state files. The day comes from the run file while the run is active.
-pub fn open() -> Result<Files, String> {
-    let dir = env::var("REIN_PROJECT_CLEANUP_STATE")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".config/rein/project-cleanup"));
-    fs::create_dir_all(&dir).map_err(|e| format!("pr-pick-rs: {}: {e}", dir.display()))?;
+pub fn open() -> Result<Files, Error> {
+    let dir = match env::var_os("REIN_PROJECT_CLEANUP_STATE").filter(|v| !v.is_empty()) {
+        Some(v) => PathBuf::from(v),
+        None => home()?.join(".config/rein/project-cleanup"),
+    };
+    fs::create_dir_all(&dir).map_err(|source| io_err(&dir, source))?;
 
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|e| format!("pr-pick-rs: clock: {e}"))?
+        .map_err(|source| Error::Clock { source })?
         .as_secs();
     let mut day = utc_day(now);
     // shortcut: a run with no record for 6 hours counts as over, upgrade when a pass can wait longer than that between records.
     let run = dir.join("run");
-    if modified_within(&run, Duration::from_secs(360 * 60)) {
-        if let Ok(text) = fs::read_to_string(&run) {
-            let d = text.trim_end_matches('\n');
-            if !d.is_empty() {
-                day = d.to_string();
-            }
+    if let Some(text) = recent_run(&run, Duration::from_secs(360 * 60))? {
+        let d = text.trim_end_matches('\n');
+        if !d.is_empty() {
+            day = d.to_string();
         }
     }
 
@@ -50,35 +52,56 @@ pub fn open() -> Result<Files, String> {
     };
     for path in [&files.state, &files.at, &files.ready] {
         if !path.exists() {
-            fs::write(path, "{}").map_err(|e| format!("pr-pick-rs: {}: {e}", path.display()))?;
+            fs::write(path, "{}").map_err(|source| io_err(path, source))?;
         }
     }
     Ok(files)
 }
 
-fn modified_within(path: &Path, limit: Duration) -> bool {
-    fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.elapsed().ok())
-        .is_some_and(|age| age < limit)
+/// The run file's text, when the file changed within `limit`. A missing run file is normal.
+/// A run file time in the future counts as fresh.
+fn recent_run(path: &Path, limit: Duration) -> Result<Option<String>, Error> {
+    let modified = match fs::metadata(path) {
+        Ok(meta) => meta.modified().map_err(|source| io_err(path, source))?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => return Err(io_err(path, source)),
+    };
+    let fresh = modified.elapsed().map_or(true, |age| age < limit);
+    if !fresh {
+        return Ok(None);
+    }
+    fs::read_to_string(path)
+        .map(Some)
+        .map_err(|source| io_err(path, source))
+}
+
+fn io_err(path: &Path, source: io::Error) -> Error {
+    Error::Io {
+        path: path.to_path_buf(),
+        source,
+    }
 }
 
 /// Read a state file. It must hold one JSON object.
-pub fn read(path: &Path) -> Result<Json, String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("pr-pick-rs: {}: {e}", path.display()))?;
+pub fn read(path: &Path) -> Result<Json, Error> {
+    let text = fs::read_to_string(path).map_err(|source| io_err(path, source))?;
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(map)) => Ok(map),
-        _ => Err(format!("pr-pick-rs: {} is not a JSON object", path.display())),
+        _ => Err(Error::StateNotObject {
+            path: path.to_path_buf(),
+        }),
     }
 }
 
 /// Write a state file through a temporary file, so a crash never leaves half a file.
-pub fn write(path: &Path, map: &Json) -> Result<(), String> {
+pub fn write(path: &Path, map: &Json) -> Result<(), Error> {
     let tmp = path.with_extension("tmp");
-    let text = serde_json::to_string(map).map_err(|e| format!("pr-pick-rs: {e}"))?;
-    fs::write(&tmp, text).map_err(|e| format!("pr-pick-rs: {}: {e}", tmp.display()))?;
-    fs::rename(&tmp, path).map_err(|e| format!("pr-pick-rs: {}: {e}", path.display()))
+    let text = serde_json::to_string(map).map_err(|source| Error::Encode {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    fs::write(&tmp, text).map_err(|source| io_err(&tmp, source))?;
+    fs::rename(&tmp, path).map_err(|source| io_err(path, source))
 }
 
 /// The UTC calendar day of a Unix time, as `YYYY-MM-DD`.

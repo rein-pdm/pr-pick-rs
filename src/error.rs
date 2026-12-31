@@ -5,6 +5,22 @@ use thiserror::Error as ThisError;
 
 #[derive(Debug, ThisError)]
 pub enum Error {
+    #[error("HOME is not set. Set HOME, or set REIN_PROJECT_CLEANUP_STATE and REIN_PR_STATE_SH")]
+    NoHome,
+    #[error("cannot use {}: {source}. Check that the path exists and that it can be read and written", path.display())]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("system clock is before 1970: {source}. Set the clock to the current time")]
+    Clock { source: std::time::SystemTimeError },
+    #[error("{} is not a JSON object. Expected {{\"<pull request url>\": value}}. Fix the file, or delete it to start the day again", path.display())]
+    StateNotObject { path: PathBuf },
+    #[error("cannot encode state for {}: {source}", path.display())]
+    Encode {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
     #[error("{detail} for {url} from {}. Expected a JSON object with a string task. Fix the script, or set REIN_PR_STATE_SH", script.display())]
     PrState {
         script: PathBuf,
@@ -17,6 +33,10 @@ impl Error {
     /// The stable code of this error, printed in every report line.
     pub fn code(&self) -> &'static str {
         match self {
+            Error::NoHome => "E_NO_HOME",
+            Error::Io { .. } | Error::Encode { .. } => "E_IO",
+            Error::Clock { .. } => "E_CLOCK",
+            Error::StateNotObject { .. } => "E_STATE_NOT_OBJECT",
             Error::PrState { .. } => "E_PR_STATE",
         }
     }

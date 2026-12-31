@@ -9,6 +9,7 @@ use std::{
     path::PathBuf,
     process::{Command, Output},
     sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, SystemTime},
 };
 
 const P: &str = "https://github.com/o/r/pull";
@@ -150,9 +151,14 @@ fn today() -> String {
 
 /// Run the picker on `targets` with the sandbox's stubs.
 fn run(sb: &Sandbox, targets: &[&str]) -> Output {
+    run_with(sb, targets, |_| {})
+}
+
+/// Run the picker with the sandbox's stubs, after `edit` changed the command's environment.
+fn run_with(sb: &Sandbox, targets: &[&str], edit: impl FnOnce(&mut Command)) -> Output {
     let path = format!("{}:{}", sb.dir.join("bin").display(), std::env::var("PATH").unwrap_or_default());
-    Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
-        .args(targets)
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"));
+    cmd.args(targets)
         .env("PATH", path)
         .env("REIN_PR_STATE_SH", sb.dir.join("bin/pr-state.sh"))
         .env("REIN_PROJECT_CLEANUP_STATE", sb.dir.join("state"))
@@ -161,9 +167,9 @@ fn run(sb: &Sandbox, targets: &[&str]) -> Output {
         .env("READY_FILE", sb.dir.join("ready"))
         .env("MODES_FILE", sb.dir.join("modes"))
         .env("CALLS_FILE", sb.dir.join("calls"))
-        .env("GH_ARGS", sb.dir.join("gh_args"))
-        .output()
-        .unwrap()
+        .env("GH_ARGS", sb.dir.join("gh_args"));
+    edit(&mut cmd);
+    cmd.output().unwrap()
 }
 
 /// Write the fixture, pick for owner `o`, and return the pick.
@@ -438,4 +444,67 @@ fn hundred_failed_pr_states_keep_gh_calls_fixed() {
     assert_eq!(stderr.lines().filter(|l| l.contains("warn: E_PR_STATE")).count(), 100);
     // One search for the owner, one pull request list for the repository.
     assert_eq!(fs::read_to_string(sb.dir.join("gh_args")).unwrap().lines().count(), 2);
+}
+
+#[test]
+fn unreadable_run_file_fails_the_run() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    // A folder where the run file should be: it exists, but it cannot be read as text.
+    fs::create_dir(sb.dir.join("state/run")).unwrap();
+    let out = run(&sb, &["o"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("cannot use") && stderr.contains("state/run"), "stderr: {stderr}");
+}
+
+#[test]
+fn future_run_file_time_counts_as_fresh() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    let run_file = sb.dir.join("state/run");
+    fs::write(&run_file, "2020-01-02\n").unwrap();
+    let later = SystemTime::now() + Duration::from_secs(90 * 24 * 3600);
+    fs::File::options().write(true).open(&run_file).unwrap().set_modified(later).unwrap();
+    let out = run(&sb, &["o"]);
+    assert!(out.status.success(), "picker failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(sb.dir.join("state/2020-01-02.json").exists(), "the run file day was not used");
+}
+
+#[test]
+fn home_is_not_needed_when_no_pr_state_check_runs() {
+    let sb = Sandbox::new();
+    let fx = Fixture::new(&[]).urls(&[old(1)]);
+    fx.write(&sb);
+    let out = run_with(&sb, &["o"], |c| {
+        c.env_remove("HOME").env_remove("REIN_PR_STATE_SH");
+    });
+    assert!(out.status.success(), "picker failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap(), pick_json(&url(1), "1", false));
+}
+
+#[test]
+fn missing_home_fails_when_default_pr_state_is_needed() {
+    let sb = Sandbox::new();
+    let fx = Fixture::new(&[st(1, "reviewed:1")]).urls(&[old(1)]);
+    fx.write(&sb);
+    let out = run_with(&sb, &["o"], |c| {
+        c.env_remove("HOME").env_remove("REIN_PR_STATE_SH");
+    });
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("HOME is not set"));
+}
+
+#[test]
+fn empty_home_fails_when_default_state_folder_is_needed() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    let out = run_with(&sb, &["o"], |c| {
+        c.env("HOME", "").env_remove("REIN_PROJECT_CLEANUP_STATE");
+    });
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("HOME is not set"));
 }

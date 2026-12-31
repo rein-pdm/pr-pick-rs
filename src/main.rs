@@ -44,7 +44,7 @@ fn main() -> ExitCode {
 
 fn run(args: &[String]) -> Result<Output, String> {
     let targets = args.iter().map(|a| target::normalize(a)).collect::<Result<Vec<_>, _>>()?;
-    let files = state::open()?;
+    let files = state::open().map_err(|e| e.to_string())?;
 
     let mut lines = Vec::new();
     for t in &targets {
@@ -55,9 +55,8 @@ fn run(args: &[String]) -> Result<Output, String> {
         refs.extend(github::list_refs(&repo)?);
     }
 
-    let state_map = state::read(&files.state)?;
-    let mut ready_map = state::read(&files.ready)?;
-    let pr_state = pr_state_script();
+    let state_map = state::read(&files.state).map_err(|e| e.to_string())?;
+    let mut ready_map = state::read(&files.ready).map_err(|e| e.to_string())?;
     let mut ready = HashSet::new();
     for c in &lines {
         let reviewed = state_map.get(&c.url).and_then(Value::as_str).is_some_and(|s| s.starts_with("reviewed:"));
@@ -75,7 +74,8 @@ fn run(args: &[String]) -> Result<Output, String> {
             Some(task) => task,
             None => {
                 // A failed state check skips that pull request; it never stops the picker.
-                let task = match pr_task(&pr_state, &c.url) {
+                let script = pr_state_script().map_err(|e| e.to_string())?;
+                let task = match pr_task(&script, &c.url) {
                     Ok(task) => task,
                     Err(e) => {
                         error::report("warn", &e);
@@ -83,7 +83,7 @@ fn run(args: &[String]) -> Result<Output, String> {
                     }
                 };
                 ready_map.insert(c.url.clone(), serde_json::json!({"t": c.updated, "task": task}));
-                state::write(&files.ready, &ready_map)?;
+                state::write(&files.ready, &ready_map).map_err(|e| e.to_string())?;
                 task
             }
         };
@@ -92,7 +92,7 @@ fn run(args: &[String]) -> Result<Output, String> {
         }
     }
 
-    let at_map = state::read(&files.at)?;
+    let at_map = state::read(&files.at).map_err(|e| e.to_string())?;
     Ok(match pick::next(&lines, &state_map, &at_map, &ready, &refs)? {
         Some(p) => Output { pr: p.pr, pass: p.pass, retry: p.retry, none: false },
         None => Output { pr: "-".into(), pass: "0".into(), retry: false, none: true },
@@ -100,15 +100,12 @@ fn run(args: &[String]) -> Result<Output, String> {
 }
 
 /// The pr-handling `pr-state.sh` script that reports a pull request's task.
-fn pr_state_script() -> PathBuf {
-    env::var("REIN_PR_STATE_SH")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let dir = state::home().join(".config/rein/programs/npm/node_modules/pr-handling");
-            fs::canonicalize(&dir).unwrap_or(dir).join("scripts/pr-state.sh")
-        })
+fn pr_state_script() -> Result<PathBuf, Error> {
+    if let Some(v) = env::var_os("REIN_PR_STATE_SH").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(v));
+    }
+    let dir = state::home()?.join(".config/rein/programs/npm/node_modules/pr-handling");
+    Ok(fs::canonicalize(&dir).unwrap_or(dir).join("scripts/pr-state.sh"))
 }
 
 /// Run `pr-state.sh` for one pull request and return its string `task`.
