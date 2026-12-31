@@ -11,7 +11,7 @@ pr-pick-rs tupe12334
 ```
 
 It prints JSON with `pr`, `pass`, `retry` and `none`. Exit codes: `2` for no
-arguments, `1` for a bad target or a failed `gh` call.
+arguments, `1` for a bad target, a failed `gh` call or a failed write to stdout.
 
 It needs the GitHub CLI (`gh`) on `PATH`, and `bash` for the pr-handling
 `pr-state.sh` script.

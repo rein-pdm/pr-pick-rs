@@ -7,7 +7,7 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -341,6 +341,28 @@ fn no_target_is_a_usage_error() {
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(stderr.contains("pr-pick-rs: no target given\n"), "stderr: {stderr}");
     assert!(stderr.contains("usage: pr-pick-rs <owner|owner/repo>..."), "stderr: {stderr}");
+}
+
+#[test]
+fn closed_stdout_fails_without_panic() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
+        .arg("o")
+        .env("PATH", format!("{}:{}", sb.dir.join("bin").display(), std::env::var("PATH").unwrap_or_default()))
+        .env("STUB_URLS", sb.dir.join("urls.json"))
+        .env("STUB_REFS", sb.dir.join("refs.json"))
+        .env("REIN_PROJECT_CLEANUP_STATE", sb.dir.join("state"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
+    assert!(!stderr.contains("panicked"), "stderr: {stderr}");
+    assert!(stderr.contains("pr-pick-rs: cannot write the result: "), "stderr: {stderr}");
 }
 
 #[test]

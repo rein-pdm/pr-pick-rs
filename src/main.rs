@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::{
     collections::HashSet,
     env, fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
 };
@@ -31,8 +32,14 @@ fn main() -> ExitCode {
     }
     match run(&args) {
         Ok(out) => {
-            println!("{}", serde_json::to_string_pretty(&out).expect("output serializes"));
-            ExitCode::SUCCESS
+            let text = serde_json::to_string_pretty(&out).expect("output serializes");
+            match writeln!(io::stdout(), "{text}") {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("pr-pick-rs: cannot write the result: {e}");
+                    ExitCode::from(1)
+                }
+            }
         }
         Err(msg) => {
             eprintln!("{msg}");
