@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::{
     collections::HashSet,
     env, fs,
+    ffi::OsString,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
 };
@@ -25,7 +26,7 @@ struct Output {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
+    let args: Vec<OsString> = env::args_os().skip(1).collect();
     if args.is_empty() {
         eprintln!("usage: pr-pick-rs <owner|owner/repo>...");
         return ExitCode::from(2);
@@ -42,8 +43,14 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(args: &[String]) -> Result<Output, Error> {
-    let targets = args.iter().map(|a| target::normalize(a)).collect::<Result<Vec<_>, _>>()?;
+fn run(args: &[OsString]) -> Result<Output, Error> {
+    let targets = args
+        .iter()
+        .map(|a| match a.to_str() {
+            Some(s) => target::normalize(s),
+            None => Err(Error::BadTarget { raw: a.to_string_lossy().into_owned() }),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let files = state::open()?;
 
     let mut lines = Vec::new();

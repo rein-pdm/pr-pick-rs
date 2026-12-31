@@ -685,3 +685,19 @@ fn every_error_line_has_a_level_and_a_code() {
     assert!(out.status.success());
     assert_report_line(&String::from_utf8(out.stderr).unwrap(), "warn", "E_PR_STATE");
 }
+
+#[test]
+fn non_utf8_argument_is_a_bad_target() {
+    use std::os::unix::ffi::OsStrExt;
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    let out = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
+        .arg(std::ffi::OsStr::from_bytes(b"o\xff"))
+        .env("REIN_PROJECT_CLEANUP_STATE", sb.dir.join("state"))
+        .output()
+        .unwrap();
+    // Exit 1 is the picker's error exit; a panic would exit 101.
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert_report_line(&String::from_utf8(out.stderr).unwrap(), "error", "E_BAD_TARGET");
+}
