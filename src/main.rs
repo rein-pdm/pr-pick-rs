@@ -25,6 +25,7 @@ struct Output {
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
+        eprintln!("pr-pick-rs: no target given");
         eprintln!("usage: pr-pick-rs <owner|owner/repo>...");
         return ExitCode::from(2);
     }

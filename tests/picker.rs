@@ -338,6 +338,9 @@ fn gh_failure_fails_with_no_stdout() {
 fn no_target_is_a_usage_error() {
     let out = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs")).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("pr-pick-rs: no target given\n"), "stderr: {stderr}");
+    assert!(stderr.contains("usage: pr-pick-rs <owner|owner/repo>..."), "stderr: {stderr}");
 }
 
 #[test]
