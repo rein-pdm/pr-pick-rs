@@ -35,28 +35,28 @@ fn main() -> ExitCode {
             println!("{}", serde_json::to_string_pretty(&out).expect("output serializes"));
             ExitCode::SUCCESS
         }
-        Err(msg) => {
-            eprintln!("{msg}");
+        Err(e) => {
+            error::report("error", &e);
             ExitCode::from(1)
         }
     }
 }
 
-fn run(args: &[String]) -> Result<Output, String> {
+fn run(args: &[String]) -> Result<Output, Error> {
     let targets = args.iter().map(|a| target::normalize(a)).collect::<Result<Vec<_>, _>>()?;
-    let files = state::open().map_err(|e| e.to_string())?;
+    let files = state::open()?;
 
     let mut lines = Vec::new();
     for t in &targets {
-        lines.extend(github::list_candidates(t).map_err(|e| e.to_string())?);
+        lines.extend(github::list_candidates(t)?);
     }
     let mut refs = Vec::new();
     for repo in github::repos_of(&lines) {
-        refs.extend(github::list_refs(&repo).map_err(|e| e.to_string())?);
+        refs.extend(github::list_refs(&repo)?);
     }
 
-    let state_map = state::read(&files.state).map_err(|e| e.to_string())?;
-    let mut ready_map = state::read(&files.ready).map_err(|e| e.to_string())?;
+    let state_map = state::read(&files.state)?;
+    let mut ready_map = state::read(&files.ready)?;
     let mut ready = HashSet::new();
     for c in &lines {
         let reviewed = state_map.get(&c.url).and_then(Value::as_str).is_some_and(|s| s.starts_with("reviewed:"));
@@ -74,7 +74,7 @@ fn run(args: &[String]) -> Result<Output, String> {
             Some(task) => task,
             None => {
                 // A failed state check skips that pull request; it never stops the picker.
-                let script = pr_state_script().map_err(|e| e.to_string())?;
+                let script = pr_state_script()?;
                 let task = match pr_task(&script, &c.url) {
                     Ok(task) => task,
                     Err(e) => {
@@ -83,7 +83,7 @@ fn run(args: &[String]) -> Result<Output, String> {
                     }
                 };
                 ready_map.insert(c.url.clone(), serde_json::json!({"t": c.updated, "task": task}));
-                state::write(&files.ready, &ready_map).map_err(|e| e.to_string())?;
+                state::write(&files.ready, &ready_map)?;
                 task
             }
         };
@@ -92,8 +92,8 @@ fn run(args: &[String]) -> Result<Output, String> {
         }
     }
 
-    let at_map = state::read(&files.at).map_err(|e| e.to_string())?;
-    Ok(match pick::next(&lines, &state_map, &at_map, &ready, &refs, &files.state).map_err(|e| e.to_string())? {
+    let at_map = state::read(&files.at)?;
+    Ok(match pick::next(&lines, &state_map, &at_map, &ready, &refs, &files.state)? {
         Some(p) => Output { pr: p.pr, pass: p.pass, retry: p.retry, none: false },
         None => Output { pr: "-".into(), pass: "0".into(), retry: false, none: true },
     })

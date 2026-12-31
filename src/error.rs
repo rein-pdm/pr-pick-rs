@@ -5,6 +5,10 @@ use thiserror::Error as ThisError;
 
 #[derive(Debug, ThisError)]
 pub enum Error {
+    #[error(
+        "bad target {raw}. Expected owner, owner/repo, or a github.com URL of one, with letters, digits, '.', '_' or '-'"
+    )]
+    BadTarget { raw: String },
     #[error("HOME is not set. Set HOME, or set REIN_PROJECT_CLEANUP_STATE and REIN_PR_STATE_SH")]
     NoHome,
     #[error("cannot run gh for {target}: {source}. Install the GitHub CLI and put gh on PATH")]
@@ -38,7 +42,11 @@ pub enum Error {
         source: serde_json::Error,
     },
     #[error("{}: entry for {url} {detail}. Expected a string such as \"reviewed:1\". Fix that entry, or delete the file to start the day again", path.display())]
-    StateEntry { path: PathBuf, url: String, detail: String },
+    StateEntry {
+        path: PathBuf,
+        url: String,
+        detail: String,
+    },
     #[error("{} is not a JSON object. Expected {{\"<pull request url>\": value}}. Fix the file, or delete it to start the day again", path.display())]
     StateNotObject { path: PathBuf },
     #[error("cannot encode state for {}: {source}. This is a bug in pr-pick-rs; report it", path.display())]
@@ -58,6 +66,7 @@ impl Error {
     /// The stable code of this error, printed in every report line.
     pub fn code(&self) -> &'static str {
         match self {
+            Error::BadTarget { .. } => "E_BAD_TARGET",
             Error::NoHome => "E_NO_HOME",
             Error::Io { .. } | Error::Encode { .. } => "E_IO",
             Error::Clock { .. } => "E_CLOCK",

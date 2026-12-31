@@ -607,3 +607,81 @@ fn bad_state_entries_name_the_pull_request_and_the_state_file() {
         assert!(stderr.contains(want), "stderr: {stderr}");
     }
 }
+
+/// Check that stderr is one report line: `pr-pick-rs: <level>: <code>: <message>`.
+fn assert_report_line(stderr: &str, level: &str, code: &str) {
+    let prefix = format!("pr-pick-rs: {level}: {code}: ");
+    assert_eq!(stderr.lines().count(), 1, "stderr: {stderr}");
+    assert!(stderr.starts_with(&prefix), "stderr: {stderr}");
+    assert!(stderr.len() > prefix.len(), "stderr has no message: {stderr}");
+}
+
+#[test]
+fn every_error_line_has_a_level_and_a_code() {
+    // Bad target.
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    let out = run(&sb, &["a/b/c"]);
+    assert_report_line(&String::from_utf8(out.stderr).unwrap(), "error", "E_BAD_TARGET");
+
+    // No HOME, and no state folder set.
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    let out = run_with(&sb, &["o"], |c| {
+        c.env_remove("HOME").env_remove("REIN_PROJECT_CLEANUP_STATE");
+    });
+    assert_report_line(&String::from_utf8(out.stderr).unwrap(), "error", "E_NO_HOME");
+
+    // A run file that cannot be read.
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    fs::create_dir(sb.dir.join("state/run")).unwrap();
+    let out = run(&sb, &["o"]);
+    assert_report_line(&String::from_utf8(out.stderr).unwrap(), "error", "E_IO");
+
+    // gh is missing.
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    let out = run_with(&sb, &["o"], |c| {
+        c.env("PATH", sb.dir.join("no-such-dir"));
+    });
+    assert_report_line(&String::from_utf8(out.stderr).unwrap(), "error", "E_GH");
+
+    // gh fails.
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    let out = run_with(&sb, &["o"], |c| {
+        c.env("STUB_FAIL", "1");
+    });
+    assert_report_line(&String::from_utf8(out.stderr).unwrap(), "error", "E_GH");
+
+    // gh prints invalid JSON.
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    fs::write(sb.dir.join("bad.json"), "[{oops").unwrap();
+    let out = run_with(&sb, &["o"], |c| {
+        c.env("STUB_URLS", sb.dir.join("bad.json"));
+    });
+    assert_report_line(&String::from_utf8(out.stderr).unwrap(), "error", "E_GH_PARSE");
+
+    // A state file that is not an object.
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    fs::write(sb.dir.join(format!("state/{}.json", today())), "[1]").unwrap();
+    let out = run(&sb, &["o"]);
+    assert_report_line(&String::from_utf8(out.stderr).unwrap(), "error", "E_STATE_NOT_OBJECT");
+
+    // A state entry that is not a string.
+    let sb = Sandbox::new();
+    Fixture::new(&[]).urls(&[old(1)]).write(&sb);
+    fs::write(sb.dir.join(format!("state/{}.json", today())), json!({ url(1): 5 }).to_string()).unwrap();
+    let out = run(&sb, &["o"]);
+    assert_report_line(&String::from_utf8(out.stderr).unwrap(), "error", "E_STATE_ENTRY");
+
+    // pr-state.sh fails: a warning, and the picker still succeeds.
+    let sb = Sandbox::new();
+    Fixture::new(&[st(1, "reviewed:1")]).urls(&[old(1)]).modes(vec![(url(1), "exit")]).write(&sb);
+    let out = run(&sb, &["o"]);
+    assert!(out.status.success());
+    assert_report_line(&String::from_utf8(out.stderr).unwrap(), "warn", "E_PR_STATE");
+}
