@@ -5,17 +5,14 @@ use std::path::Path;
 /// The shared failures, plus the ones that only the picker has.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("pr-pick-rs: {}", sentence(.0))]
+    #[error("pr-pick-rs: {0}")]
     Shared(Shared),
-    /// A shared `gh` failure of a repo's pull request refs, not of a target.
-    #[error("pr-pick-rs: gh failed for repo {repo}")]
-    Refs { repo: String, error: Shared },
-    #[error("pr-pick-rs: {source}")]
+    #[error("pr-pick-rs: could not encode the state as JSON, report this bug (E_JSON): {source}")]
     Json { source: serde_json::Error },
-    #[error("pr-pick-rs: state of {url} is not a string")]
+    #[error("pr-pick-rs: state of {url} is not a string, fix or remove its entry in today's state file (E_STATE_NOT_STRING)")]
     NotString { url: String },
-    #[error("pr-pick-rs: bad pass count in {entry}")]
-    BadPass { entry: String },
+    #[error("pr-pick-rs: bad pass count in the state of {url}, fix or remove its entry in today's state file (E_BAD_PASS): {entry}")]
+    BadPass { url: String, entry: String },
 }
 
 // Not `#[from]`: that makes the getter's error, which names the getter, the `source()`.
@@ -25,32 +22,16 @@ impl From<Shared> for Error {
     }
 }
 
-/// The picker's own words for a shared failure.
-fn sentence(err: &Shared) -> String {
-    match err {
-        Shared::BadTarget { target } => format!("bad target {target}"),
-        Shared::NoHome => "HOME is not set or is empty".to_string(),
-        Shared::Io { path, cause } => format!("{path}: {cause}"),
-        Shared::Clock { cause } => format!("clock: {cause}"),
-        Shared::NotObject { path, .. } => format!("{path} is not a JSON object"),
-        Shared::GhSpawn { target, .. } | Shared::GhExit { target, .. } | Shared::GhParse { target, .. } => {
-            format!("gh failed for target {target}")
-        }
-        // The getter's enum is non-exhaustive. The picker never builds the rest.
-        other => other.to_string(),
-    }
-}
-
 impl Error {
     pub fn io(path: &Path, source: std::io::Error) -> Self {
         Shared::io(path, source).into()
     }
 
-    // code() is read by the tests only; the binary prints the line, not the code.
+    // code() is read by the tests only; the printed line already holds the code.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn code(&self) -> &'static str {
         match self {
-            Error::Shared(error) | Error::Refs { error, .. } => error.code(),
+            Error::Shared(error) => error.code(),
             Error::Json { .. } => "E_JSON",
             Error::NotString { .. } => "E_STATE_NOT_STRING",
             Error::BadPass { .. } => "E_BAD_PASS",
@@ -69,44 +50,60 @@ mod tests {
         let clock = || UNIX_EPOCH.duration_since(UNIX_EPOCH + Duration::from_secs(5)).unwrap_err();
         let parse = || serde_json::from_str::<u8>("x").unwrap_err();
         let cases = [
-            (Shared::BadTarget { target: "x".into() }.into(), "E_BAD_TARGET", "pr-pick-rs: bad target x".to_string()),
+            (
+                Shared::BadTarget { target: "x".into() }.into(),
+                "E_BAD_TARGET",
+                "pr-pick-rs: bad target \"x\", use owner, owner/repo or a GitHub URL (E_BAD_TARGET)".to_string(),
+            ),
             (
                 Error::io("/p".as_ref(), io::Error::other("denied")),
                 "E_IO",
-                "pr-pick-rs: /p: denied".to_string(),
+                "pr-pick-rs: could not use /p, check its permissions and free disk space (E_IO): denied".to_string(),
             ),
-            (Shared::Clock { cause: clock() }.into(), "E_CLOCK", format!("pr-pick-rs: clock: {}", clock())),
+            (
+                Shared::Clock { cause: clock() }.into(),
+                "E_CLOCK",
+                format!("pr-pick-rs: system clock is before 1970, set the system clock (E_CLOCK): {}", clock()),
+            ),
             (
                 Shared::NotObject { path: "/s".into(), detail: "d".into() }.into(),
                 "E_STATE_NOT_OBJECT",
-                "pr-pick-rs: /s is not a JSON object".to_string(),
+                "pr-pick-rs: /s is not a valid record of cleaned issues. Fix the file, or delete it (its recorded outcomes are lost) (E_STATE_NOT_OBJECT): d".to_string(),
             ),
-            (Shared::NoHome.into(), "E_NO_HOME", "pr-pick-rs: HOME is not set or is empty".to_string()),
-            (Error::Json { source: parse() }, "E_JSON", format!("pr-pick-rs: {}", parse())),
+            (
+                Shared::NoHome.into(),
+                "E_NO_HOME",
+                "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PROJECT_CLEANUP_STATE (E_NO_HOME)".to_string(),
+            ),
+            (
+                Error::Json { source: parse() },
+                "E_JSON",
+                format!("pr-pick-rs: could not encode the state as JSON, report this bug (E_JSON): {}", parse()),
+            ),
             (
                 Shared::GhSpawn { target: "o".into(), cause: io::Error::other("missing") }.into(),
                 "E_GH_SPAWN",
-                "pr-pick-rs: gh failed for target o".to_string(),
+                "pr-pick-rs: could not run gh for o, gh must be installed and on PATH (E_GH_SPAWN): missing".to_string(),
             ),
             (
                 Shared::GhExit { target: "o".into(), status: Default::default() }.into(),
                 "E_GH",
-                "pr-pick-rs: gh failed for target o".to_string(),
+                format!("pr-pick-rs: gh failed for o, see the gh message above (E_GH): {}", std::process::ExitStatus::default()),
             ),
             (
-                Error::Refs { repo: "o/r".into(), error: Shared::GhParse { target: "o/r".into(), line: 1, column: 1 } },
+                Shared::GhParse { target: "o/r".into(), line: 1, column: 1 }.into(),
                 "E_GH_PARSE",
-                "pr-pick-rs: gh failed for repo o/r".to_string(),
+                "pr-pick-rs: gh output for o/r is not the expected issue list JSON, update gh and run again (E_GH_PARSE): line 1 column 1".to_string(),
             ),
             (
                 Error::NotString { url: "/u".into() },
                 "E_STATE_NOT_STRING",
-                "pr-pick-rs: state of /u is not a string".to_string(),
+                "pr-pick-rs: state of /u is not a string, fix or remove its entry in today's state file (E_STATE_NOT_STRING)".to_string(),
             ),
             (
-                Error::BadPass { entry: "reviewed:x".into() },
+                Error::BadPass { url: "/u".into(), entry: "reviewed:x".into() },
                 "E_BAD_PASS",
-                "pr-pick-rs: bad pass count in reviewed:x".to_string(),
+                "pr-pick-rs: bad pass count in the state of /u, fix or remove its entry in today's state file (E_BAD_PASS): reviewed:x".to_string(),
             ),
         ];
         for (err, code, line) in cases {

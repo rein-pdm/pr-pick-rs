@@ -86,7 +86,7 @@ pub fn next(
         };
 
         if let Some(n) = entry.strip_prefix("reviewed:") {
-            let n: u64 = n.parse().map_err(|_| Error::BadPass { entry: entry.to_string() })?;
+            let n: u64 = n.parse().map_err(|_| Error::BadPass { url: url.to_string(), entry: entry.to_string() })?;
             let rank = if ready.contains(url) {
                 -1
             } else {

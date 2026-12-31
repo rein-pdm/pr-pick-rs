@@ -162,6 +162,16 @@ fn assert_fails(out: &Output, line: &str) {
     assert_eq!(String::from_utf8_lossy(&out.stderr), format!("{line}\n"));
 }
 
+/// The line of a `gh` call that exited 1.
+fn gh_exit_line(target: &str) -> String {
+    format!("pr-pick-rs: gh failed for {target}, see the gh message above (E_GH): exit status: 1")
+}
+
+/// The line of `gh` output that is not JSON.
+fn gh_parse_line(target: &str) -> String {
+    format!("pr-pick-rs: gh output for {target} is not the expected issue list JSON, update gh and run again (E_GH_PARSE): line 1 column 2")
+}
+
 /// Write the fixture, pick for owner `o`, and return the pick.
 fn picked(fx: &Fixture) -> Value {
     let sb = Sandbox::new();
@@ -326,7 +336,7 @@ fn bad_target_fails_with_no_stdout() {
     fx_empty().write(&sb);
     for bad in ["version=v0.5.0", "https://gitlab.com/o/r/x", "a/b/c"] {
         let out = run(&sb, &[bad]);
-        assert_fails(&out, &format!("pr-pick-rs: bad target {bad}"));
+        assert_fails(&out, &format!("pr-pick-rs: bad target {bad:?}, use owner, owner/repo or a GitHub URL (E_BAD_TARGET)"));
     }
 }
 
@@ -343,7 +353,7 @@ fn gh_failure_fails_with_no_stdout() {
         .env("REIN_PROJECT_CLEANUP_STATE", sb.dir.join("state"))
         .output()
         .unwrap();
-    assert_fails(&out, "pr-pick-rs: gh failed for target o");
+    assert_fails(&out, &gh_exit_line("o"));
 }
 
 #[test]
@@ -352,7 +362,7 @@ fn gh_bad_json_target_fails_with_no_stdout() {
     fx_empty().write(&sb);
     fs::write(sb.dir.join("urls.json"), "not json").unwrap();
     let out = run(&sb, &["o"]);
-    assert_fails(&out, "pr-pick-rs: gh failed for target o");
+    assert_fails(&out, &gh_parse_line("o"));
 }
 
 #[test]
@@ -360,7 +370,7 @@ fn gh_refs_failure_fails_with_no_stdout() {
     let sb = Sandbox::new();
     fx_empty().urls(&[old(1)]).write(&sb);
     let out = run_with(&sb, &["o"], &[("STUB_FAIL_REFS", "1")]);
-    assert_fails(&out, "pr-pick-rs: gh failed for repo o/r");
+    assert_fails(&out, &gh_exit_line("o/r"));
 }
 
 #[test]
@@ -369,7 +379,7 @@ fn gh_bad_json_repo_fails_with_no_stdout() {
     fx_empty().urls(&[old(1)]).write(&sb);
     fs::write(sb.dir.join("refs.json"), "not json").unwrap();
     let out = run(&sb, &["o"]);
-    assert_fails(&out, "pr-pick-rs: gh failed for repo o/r");
+    assert_fails(&out, &gh_parse_line("o/r"));
 }
 
 #[test]
@@ -380,7 +390,7 @@ fn unusable_state_folder_fails_with_no_stdout() {
     let state = sb.dir.join("file/state");
     let out = run_with(&sb, &["o"], &[("REIN_PROJECT_CLEANUP_STATE", state.to_str().unwrap())]);
     let cause = fs::create_dir_all(&state).unwrap_err();
-    assert_fails(&out, &format!("pr-pick-rs: {}: {cause}", state.display()));
+    assert_fails(&out, &format!("pr-pick-rs: could not use {}, check its permissions and free disk space (E_IO): {cause}", state.display()));
 }
 
 #[test]
@@ -390,7 +400,10 @@ fn state_that_is_not_an_object_fails_with_no_stdout() {
     let path = sb.dir.join("state").join(format!("{}.json", today()));
     fs::write(&path, "[]").unwrap();
     let out = run(&sb, &["o"]);
-    assert_fails(&out, &format!("pr-pick-rs: {} is not a JSON object", path.display()));
+    assert_fails(&out, &format!(
+        "pr-pick-rs: {} is not a valid record of cleaned issues. Fix the file, or delete it (its recorded outcomes are lost) (E_STATE_NOT_OBJECT): expected a JSON object",
+        path.display()
+    ));
 }
 
 #[test]
@@ -400,7 +413,10 @@ fn state_entry_that_is_not_a_string_fails_with_no_stdout() {
     let path = sb.dir.join("state").join(format!("{}.json", today()));
     fs::write(&path, format!(r#"{{"{}": 5}}"#, url(1))).unwrap();
     let out = run(&sb, &["o"]);
-    assert_fails(&out, &format!("pr-pick-rs: state of {} is not a string", url(1)));
+    assert_fails(&out, &format!(
+        "pr-pick-rs: state of {} is not a string, fix or remove its entry in today's state file (E_STATE_NOT_STRING)",
+        url(1)
+    ));
 }
 
 #[test]
@@ -408,7 +424,13 @@ fn bad_pass_count_fails_with_no_stdout() {
     let sb = Sandbox::new();
     Fixture::new(&[st(1, "reviewed:x")]).urls(&[old(1)]).write(&sb);
     let out = run(&sb, &["o"]);
-    assert_fails(&out, "pr-pick-rs: bad pass count in reviewed:x");
+    assert_fails(
+        &out,
+        &format!(
+            "pr-pick-rs: bad pass count in the state of {}, fix or remove its entry in today's state file (E_BAD_PASS): reviewed:x",
+            url(1)
+        ),
+    );
 }
 
 #[test]
