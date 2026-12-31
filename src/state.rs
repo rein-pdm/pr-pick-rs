@@ -30,7 +30,7 @@ pub fn open() -> Result<Files, Error> {
 
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|source| Shared::Clock { source })?
+        .map_err(|cause| Shared::Clock { cause })?
         .as_secs();
     let mut day = utc_day(now);
     // shortcut: a run with no record for 6 hours counts as over, upgrade when a pass can wait longer than that between records.

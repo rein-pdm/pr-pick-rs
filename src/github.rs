@@ -43,14 +43,13 @@ struct RefRow {
 
 /// Run `gh` and return its stdout, or an error when it fails.
 fn gh(args: &[&str], target: &str) -> Result<Vec<u8>, Shared> {
-    let failed = |detail: String| Shared::Gh { target: target.to_string(), detail };
     let out = Command::new("gh")
         .args(args)
         .stderr(Stdio::inherit())
         .output()
-        .map_err(|e| failed(e.to_string()))?;
+        .map_err(|cause| Shared::GhSpawn { target: target.to_string(), cause })?;
     if !out.status.success() {
-        return Err(failed(out.status.to_string()));
+        return Err(Shared::GhExit { target: target.to_string(), status: out.status });
     }
     Ok(out.stdout)
 }
@@ -63,6 +62,11 @@ fn parse_rows<T: serde::de::DeserializeOwned>(out: &[u8]) -> Result<Vec<T>, serd
     serde_json::from_slice(out)
 }
 
+/// The position of a parse failure. The text of `gh` output stays out of the error.
+fn parse_failed(target: &str, e: serde_json::Error) -> Shared {
+    Shared::GhParse { target: target.to_string(), line: e.line(), column: e.column() }
+}
+
 /// The open, non-draft pull requests of one target.
 pub fn list_candidates(target: &str) -> Result<Vec<Candidate>, Error> {
     let out = if target.contains('/') {
@@ -71,7 +75,7 @@ pub fn list_candidates(target: &str) -> Result<Vec<Candidate>, Error> {
         gh(&["search", "prs", "--owner", target, "--state", "open", "--draft=false", "--limit", "1000", "--json", "url,updatedAt"], target)
     }?;
     let rows: Vec<CandidateRow> =
-        parse_rows(&out).map_err(|source| Shared::GhParse { target: target.to_string(), source })?;
+        parse_rows(&out).map_err(|e| parse_failed(target, e))?;
     Ok(rows
         .into_iter()
         .filter(|r| !r.is_draft)
@@ -85,7 +89,7 @@ pub fn list_refs(repo: &str) -> Result<Vec<Ref>, Error> {
     let out = gh(&["pr", "list", "-R", repo, "--state", "open", "--limit", "1000", "--json", "url,baseRefName,headRefName,isCrossRepository"], repo)
         .map_err(failed)?;
     let rows: Vec<RefRow> =
-        parse_rows(&out).map_err(|source| failed(Shared::GhParse { target: repo.to_string(), source }))?;
+        parse_rows(&out).map_err(|e| failed(parse_failed(repo, e)))?;
     Ok(rows
         .into_iter()
         .map(|r| Ref { url: r.url, base: r.base, head: r.head, cross: r.cross })

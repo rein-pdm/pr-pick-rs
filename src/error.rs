@@ -30,10 +30,14 @@ fn sentence(err: &Shared) -> String {
     match err {
         Shared::BadTarget { target } => format!("bad target {target}"),
         Shared::NoHome => "HOME is not set or is empty".to_string(),
-        Shared::Io { path, source } => format!("{path}: {source}"),
-        Shared::Clock { source } => format!("clock: {source}"),
+        Shared::Io { path, cause } => format!("{path}: {cause}"),
+        Shared::Clock { cause } => format!("clock: {cause}"),
         Shared::NotObject { path, .. } => format!("{path} is not a JSON object"),
-        Shared::Gh { target, .. } | Shared::GhParse { target, .. } => format!("gh failed for target {target}"),
+        Shared::GhSpawn { target, .. } | Shared::GhExit { target, .. } | Shared::GhParse { target, .. } => {
+            format!("gh failed for target {target}")
+        }
+        // The getter's enum is non-exhaustive. The picker never builds the rest.
+        other => other.to_string(),
     }
 }
 
@@ -71,7 +75,7 @@ mod tests {
                 "E_IO",
                 "pr-pick-rs: /p: denied".to_string(),
             ),
-            (Shared::Clock { source: clock() }.into(), "E_CLOCK", format!("pr-pick-rs: clock: {}", clock())),
+            (Shared::Clock { cause: clock() }.into(), "E_CLOCK", format!("pr-pick-rs: clock: {}", clock())),
             (
                 Shared::NotObject { path: "/s".into(), detail: "d".into() }.into(),
                 "E_STATE_NOT_OBJECT",
@@ -80,12 +84,17 @@ mod tests {
             (Shared::NoHome.into(), "E_NO_HOME", "pr-pick-rs: HOME is not set or is empty".to_string()),
             (Error::Json { source: parse() }, "E_JSON", format!("pr-pick-rs: {}", parse())),
             (
-                Shared::Gh { target: "o".into(), detail: "d".into() }.into(),
+                Shared::GhSpawn { target: "o".into(), cause: io::Error::other("missing") }.into(),
+                "E_GH_SPAWN",
+                "pr-pick-rs: gh failed for target o".to_string(),
+            ),
+            (
+                Shared::GhExit { target: "o".into(), status: Default::default() }.into(),
                 "E_GH",
                 "pr-pick-rs: gh failed for target o".to_string(),
             ),
             (
-                Error::Refs { repo: "o/r".into(), error: Shared::GhParse { target: "o/r".into(), source: parse() } },
+                Error::Refs { repo: "o/r".into(), error: Shared::GhParse { target: "o/r".into(), line: 1, column: 1 } },
                 "E_GH_PARSE",
                 "pr-pick-rs: gh failed for repo o/r".to_string(),
             ),
