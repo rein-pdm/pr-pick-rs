@@ -25,14 +25,23 @@ case "$*" in
 esac
 "#;
 
-/// A stub pr-state.sh: task "merge" for each url listed in $READY_FILE.
+/// A stub pr-state.sh. $MODES_FILE lists "url mode" lines that make it fail:
+/// exit (stderr, status 3), empty, json (invalid) or notask. Otherwise task "merge"
+/// for each url listed in $READY_FILE, and "review" for the rest.
 const PR_STATE_STUB: &str = r#"#!/bin/sh
 echo "$1" >> "$CALLS_FILE"
-if grep -qxF "$1" "$READY_FILE"; then
-  echo '{"task":"merge","review":"agent approved"}'
-else
-  echo '{"task":"review","review":"no review"}'
-fi
+mode=$(awk -v u="$1" '$1 == u { print $2 }' "$MODES_FILE")
+case "$mode" in
+  exit) printf 'line one\nline two\n' >&2; exit 3;;
+  empty) exit 0;;
+  json) echo '{"task":';;
+  notask) echo '{"review":"x"}';;
+  *) if grep -qxF "$1" "$READY_FILE"; then
+       echo '{"task":"merge","review":"agent approved"}'
+     else
+       echo '{"task":"review","review":"no review"}'
+     fi;;
+esac
 "#;
 
 /// One temp folder per test. It is removed when the test ends.
@@ -71,12 +80,18 @@ struct Fixture {
     urls: Vec<(String, String)>,
     ready: Vec<String>,
     refs: Vec<(String, String, String, bool)>,
+    modes: Vec<(String, &'static str)>,
 }
 
 impl Fixture {
     /// `state` maps a pull request url to its state text, as the state file does.
     fn new(state: &[(String, &str)]) -> Self {
-        Fixture { state: obj(state), at: json!({}), urls: vec![], ready: vec![], refs: vec![] }
+        Fixture { state: obj(state), at: json!({}), urls: vec![], ready: vec![], refs: vec![], modes: vec![] }
+    }
+    /// Make pr-state.sh fail for each url, with the stub's mode (see PR_STATE_STUB).
+    fn modes(mut self, modes: Vec<(String, &'static str)>) -> Self {
+        self.modes = modes;
+        self
     }
     fn at(mut self, at: &[(String, &str)]) -> Self {
         self.at = obj(at);
@@ -114,6 +129,7 @@ impl Fixture {
             .collect();
         write_json(&sb.dir.join("refs.json"), &Value::Array(refs));
         fs::write(sb.dir.join("ready"), self.ready.iter().map(|u| format!("{u}\n")).collect::<String>()).unwrap();
+        fs::write(sb.dir.join("modes"), self.modes.iter().map(|(u, m)| format!("{u} {m}\n")).collect::<String>()).unwrap();
     }
 }
 
@@ -143,7 +159,9 @@ fn run(sb: &Sandbox, targets: &[&str]) -> Output {
         .env("STUB_URLS", sb.dir.join("urls.json"))
         .env("STUB_REFS", sb.dir.join("refs.json"))
         .env("READY_FILE", sb.dir.join("ready"))
+        .env("MODES_FILE", sb.dir.join("modes"))
         .env("CALLS_FILE", sb.dir.join("calls"))
+        .env("GH_ARGS", sb.dir.join("gh_args"))
         .output()
         .unwrap()
 }
@@ -380,4 +398,44 @@ fn merge_ready_check_is_cached_by_update_time() {
 
 fn fx_empty() -> Fixture {
     Fixture::new(&[])
+}
+
+#[test]
+fn failed_pr_state_warns_and_caches_nothing() {
+    let sb = Sandbox::new();
+    let fx = Fixture::new(&[st(1, "reviewed:1"), st(2, "reviewed:1"), st(3, "reviewed:1"), st(4, "reviewed:1")])
+        .urls(&[old(1), old(2), old(3), old(4)])
+        .modes(vec![(url(1), "exit"), (url(2), "empty"), (url(3), "json"), (url(4), "notask")]);
+    fx.write(&sb);
+    let out = run(&sb, &["o"]);
+    assert!(out.status.success(), "picker failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap()["pass"], "2");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let warns: Vec<&str> = stderr.lines().collect();
+    assert_eq!(warns.len(), 4, "stderr: {stderr}");
+    for (line, want) in warns.iter().zip(["exit status", "empty output", "invalid JSON", "no string task"]) {
+        assert!(line.starts_with("pr-pick-rs: warn: E_PR_STATE: "), "line: {line}");
+        assert!(line.contains(want), "line: {line}");
+        assert!(line.contains(P), "line: {line}");
+    }
+    assert!(warns[0].contains("line one line two"), "line: {}", warns[0]);
+    let cache: Value = serde_json::from_str(&fs::read_to_string(sb.dir.join(format!("state/{}.ready.json", today()))).unwrap()).unwrap();
+    assert_eq!(cache, json!({}));
+}
+
+#[test]
+fn hundred_failed_pr_states_keep_gh_calls_fixed() {
+    let sb = Sandbox::new();
+    let urls: Vec<(String, &str)> = (1..=100).map(old).collect();
+    let state: Vec<(String, &str)> = (1..=100).map(|n| st(n, "reviewed:1")).collect();
+    let fx = Fixture::new(&state)
+        .urls(&urls)
+        .modes((1..=100).map(|n| (url(n), "exit")).collect());
+    fx.write(&sb);
+    let out = run(&sb, &["o"]);
+    assert!(out.status.success(), "picker failed: {}", String::from_utf8_lossy(&out.stderr));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(stderr.lines().filter(|l| l.contains("warn: E_PR_STATE")).count(), 100);
+    // One search for the owner, one pull request list for the repository.
+    assert_eq!(fs::read_to_string(sb.dir.join("gh_args")).unwrap().lines().count(), 2);
 }

@@ -1,10 +1,12 @@
 //! Print the next open pull request to handle for rein pr-pick.
 
+mod error;
 mod github;
 mod pick;
 mod state;
 mod target;
 
+use error::Error;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -73,7 +75,13 @@ fn run(args: &[String]) -> Result<Output, String> {
             Some(task) => task,
             None => {
                 // A failed state check skips that pull request; it never stops the picker.
-                let Some(task) = pr_task(&pr_state, &c.url) else { continue };
+                let task = match pr_task(&pr_state, &c.url) {
+                    Ok(task) => task,
+                    Err(e) => {
+                        error::report("warn", &e);
+                        continue;
+                    }
+                };
                 ready_map.insert(c.url.clone(), serde_json::json!({"t": c.updated, "task": task}));
                 state::write(&files.ready, &ready_map)?;
                 task
@@ -103,20 +111,25 @@ fn pr_state_script() -> PathBuf {
         })
 }
 
-/// Run `pr-state.sh` for one pull request and return its `task`, or `None` on failure.
-fn pr_task(script: &Path, url: &str) -> Option<String> {
-    let out = Command::new("bash").arg(script).arg(url).stderr(Stdio::null()).output().ok()?;
+/// Run `pr-state.sh` for one pull request and return its string `task`.
+fn pr_task(script: &Path, url: &str) -> Result<String, Error> {
+    let fail = |detail: String| Error::PrState { script: script.to_path_buf(), url: url.into(), detail };
+    let out = Command::new("bash")
+        .arg(script)
+        .arg(url)
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| fail(format!("cannot run bash: {e}")))?;
     if !out.status.success() {
-        return None;
+        return Err(fail(format!("exit status {}: {}", out.status, error::one_line(&out.stderr))));
     }
     let text = String::from_utf8_lossy(&out.stdout);
     if text.trim().is_empty() {
-        return Some(String::new());
+        return Err(fail("empty output".into()));
     }
-    let Ok(parsed) = serde_json::from_str::<Value>(&text) else { return Some(String::new()) };
-    Some(match parsed.get("task") {
-        Some(Value::String(s)) => s.clone(),
-        Some(v) => v.to_string(),
-        None => "null".into(),
-    })
+    let parsed: Value = serde_json::from_str(&text).map_err(|e| fail(format!("invalid JSON: {e}")))?;
+    match parsed.get("task") {
+        Some(Value::String(s)) => Ok(s.clone()),
+        _ => Err(fail("no string task".into())),
+    }
 }
