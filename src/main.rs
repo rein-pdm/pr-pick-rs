@@ -56,7 +56,6 @@ fn run(args: &[String]) -> Result<Output, error::Error> {
 
     let state_map = state::read(&files.state)?;
     let mut ready_map = state::read_cache(&files.ready, "ready cache", "its cached merge checks are lost, the picker checks again")?;
-    let pr_state = pr_state_script();
     let mut ready = HashSet::new();
     for c in &lines {
         let reviewed = state_map.get(&c.url).and_then(Value::as_str).is_some_and(|s| s.starts_with("reviewed:"));
@@ -74,7 +73,7 @@ fn run(args: &[String]) -> Result<Output, error::Error> {
             Some(task) => task,
             None => {
                 // A failed state check skips that pull request; it never stops the picker.
-                let Some(task) = pr_task(&pr_state, &c.url) else { continue };
+                let Some(task) = pr_task(&pr_state_script()?, &c.url) else { continue };
                 ready_map.insert(c.url.clone(), serde_json::json!({"t": c.updated, "task": task}));
                 state::write(&files.ready, &ready_map)?;
                 task
@@ -93,15 +92,12 @@ fn run(args: &[String]) -> Result<Output, error::Error> {
 }
 
 /// The pr-handling `pr-state.sh` script that reports a pull request's task.
-fn pr_state_script() -> PathBuf {
-    env::var("REIN_PR_STATE_SH")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let dir = state::home().join(".config/rein/programs/npm/node_modules/pr-handling");
-            fs::canonicalize(&dir).unwrap_or(dir).join("scripts/pr-state.sh")
-        })
+fn pr_state_script() -> Result<PathBuf, error::Error> {
+    if let Some(script) = env::var("REIN_PR_STATE_SH").ok().filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(script));
+    }
+    let dir = cleanup_next_issue_getter::state::home()?.join(".config/rein/programs/npm/node_modules/pr-handling");
+    Ok(fs::canonicalize(&dir).unwrap_or(dir).join("scripts/pr-state.sh"))
 }
 
 /// Run `pr-state.sh` for one pull request and return its `task`, or `None` on failure.

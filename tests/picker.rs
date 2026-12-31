@@ -457,6 +457,68 @@ fn no_target_is_a_usage_error() {
     );
 }
 
+/// Run the picker on `o/r` from `cwd`, with each `(name, value)` set, or removed when the value is `None`.
+fn run_bare(sb: &Sandbox, cwd: &PathBuf, env: &[(&str, Option<&str>)]) -> Output {
+    let path = format!("{}:{}", sb.dir.join("bin").display(), std::env::var("PATH").unwrap_or_default());
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"));
+    cmd.arg("o/r")
+        .current_dir(cwd)
+        .env("PATH", path)
+        .env("STUB_URLS", sb.dir.join("urls.json"))
+        .env("STUB_REFS", sb.dir.join("refs.json"))
+        .env("READY_FILE", sb.dir.join("ready"))
+        .env("CALLS_FILE", sb.dir.join("calls"));
+    for (name, value) in env {
+        match value {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        };
+    }
+    cmd.output().unwrap()
+}
+
+#[test]
+fn missing_home_with_no_state_folder_fails_and_writes_nothing() {
+    for home in [None, Some("")] {
+        let sb = Sandbox::new();
+        fx_empty().write(&sb);
+        let cwd = sb.dir.join("cwd");
+        fs::create_dir(&cwd).unwrap();
+        let env = [("HOME", home), ("REIN_PROJECT_CLEANUP_STATE", None), ("REIN_PR_STATE_SH", None)];
+        let out = run_bare(&sb, &cwd, &env);
+        assert_fails(&out, "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PROJECT_CLEANUP_STATE (E_NO_HOME)");
+        assert!(fs::read_dir(&cwd).unwrap().next().is_none(), "cwd was written, HOME {home:?}");
+    }
+}
+
+#[test]
+fn missing_home_fails_only_when_a_state_check_needs_it() {
+    for home in [None, Some("")] {
+        let sb = Sandbox::new();
+        Fixture::new(&[st(1, "reviewed:1")]).urls(&[old(1)]).write(&sb);
+        let cwd = sb.dir.join("cwd");
+        fs::create_dir(&cwd).unwrap();
+        let state = sb.dir.join("state");
+        let env = [("HOME", home), ("REIN_PROJECT_CLEANUP_STATE", state.to_str()), ("REIN_PR_STATE_SH", None)];
+        let out = run_bare(&sb, &cwd, &env);
+        assert_fails(&out, "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PROJECT_CLEANUP_STATE (E_NO_HOME)");
+        assert!(!sb.dir.join("calls").exists(), "pr-state.sh ran, HOME {home:?}");
+        assert!(fs::read_dir(&cwd).unwrap().next().is_none(), "cwd was written, HOME {home:?}");
+    }
+}
+
+#[test]
+fn missing_home_is_fine_when_no_state_check_is_needed() {
+    let sb = Sandbox::new();
+    Fixture::new(&[]).urls(&[old(1)]).write(&sb);
+    let cwd = sb.dir.join("cwd");
+    fs::create_dir(&cwd).unwrap();
+    let state = sb.dir.join("state");
+    let env = [("HOME", None), ("REIN_PROJECT_CLEANUP_STATE", state.to_str()), ("REIN_PR_STATE_SH", None)];
+    let out = run_bare(&sb, &cwd, &env);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+}
+
 #[test]
 fn failed_error_write_keeps_the_exit_code() {
     for (args, code) in [(vec![], 2), (vec!["a/b/c"], 1)] {

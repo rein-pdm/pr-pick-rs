@@ -15,17 +15,12 @@ pub struct Files {
     pub ready: PathBuf,
 }
 
-pub fn home() -> PathBuf {
-    env::var("HOME").map(PathBuf::from).unwrap_or_default()
-}
-
 /// Open the state files. The day comes from the run file while the run is active.
 pub fn open() -> Result<Files, Error> {
-    let dir = env::var("REIN_PROJECT_CLEANUP_STATE")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".config/rein/project-cleanup"));
+    let dir = match env::var("REIN_PROJECT_CLEANUP_STATE").ok().filter(|v| !v.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => state::home()?.join(".config/rein/project-cleanup"),
+    };
     fs::create_dir_all(&dir).map_err(|source| Error::io(&dir, source))?;
 
     let now = SystemTime::now()
