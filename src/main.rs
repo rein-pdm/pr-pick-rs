@@ -24,28 +24,24 @@ struct Output {
 }
 
 fn main() -> ExitCode {
+    match pick_and_print() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err((code, msg)) => {
+            eprintln!("{msg}");
+            ExitCode::from(code)
+        }
+    }
+}
+
+/// Run the picker and print its result. The error is the exit code and the message.
+fn pick_and_print() -> Result<(), (u8, String)> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
-        eprintln!("pr-pick-rs: no target given");
-        eprintln!("usage: pr-pick-rs <owner|owner/repo>...");
-        return ExitCode::from(2);
+        return Err((2, "pr-pick-rs: no target given\nusage: pr-pick-rs <owner|owner/repo>...".into()));
     }
-    match run(&args) {
-        Ok(out) => {
-            let text = serde_json::to_string_pretty(&out).expect("output serializes");
-            match writeln!(io::stdout(), "{text}") {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("pr-pick-rs: cannot write the result: {e}");
-                    ExitCode::from(1)
-                }
-            }
-        }
-        Err(msg) => {
-            eprintln!("{msg}");
-            ExitCode::from(1)
-        }
-    }
+    let out = run(&args).map_err(|msg| (1, msg))?;
+    let text = serde_json::to_string_pretty(&out).expect("output serializes");
+    writeln!(io::stdout(), "{text}").map_err(|e| (1, format!("pr-pick-rs: cannot write the result: {e}")))
 }
 
 fn run(args: &[String]) -> Result<Output, String> {
