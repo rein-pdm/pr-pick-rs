@@ -341,6 +341,20 @@ fn no_target_is_a_usage_error() {
 }
 
 #[test]
+fn failed_error_write_keeps_the_exit_code() {
+    for (args, code) in [(vec![], 2), (vec!["a/b/c"], 1)] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
+            .args(&args)
+            .stderr(writer)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "args {args:?}");
+    }
+}
+
+#[test]
 fn url_targets_become_owner_and_repo() {
     for target in ["https://github.com/o/r", "https://github.com/o/r/", "https://github.com/o/r.git"] {
         let sb = Sandbox::new();
