@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use std::{
     collections::BTreeSet,
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
 };
 
 /// An open pull request that the picker may hand out.
@@ -40,14 +40,9 @@ struct RefRow {
     cross: bool,
 }
 
-/// Run `gh` and return its stdout, or `None` when it fails.
-fn gh(args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("gh")
-        .args(args)
-        .stderr(Stdio::inherit())
-        .output()
-        .ok()?;
-    out.status.success().then_some(out.stdout)
+/// Run `gh` and return its output, or `None` when it cannot start. The caller checks the status.
+fn gh(args: &[&str], stderr: Stdio) -> Option<Output> {
+    Command::new("gh").args(args).stderr(stderr).output().ok()
 }
 
 /// Parse gh's JSON rows. Empty output counts as no rows, as jq did.
@@ -62,10 +57,12 @@ fn parse_rows<T: serde::de::DeserializeOwned>(out: &[u8]) -> Result<Vec<T>, serd
 pub fn list_candidates(target: &str) -> Result<Vec<Candidate>, String> {
     let fail = || format!("pr-pick-rs: gh failed for target {target}");
     let out = if target.contains('/') {
-        gh(&["pr", "list", "-R", target, "--state", "open", "--limit", "1000", "--json", "url,isDraft,updatedAt"])
+        gh(&["pr", "list", "-R", target, "--state", "open", "--limit", "1000", "--json", "url,isDraft,updatedAt"], Stdio::inherit())
     } else {
-        gh(&["search", "prs", "--owner", target, "--state", "open", "--draft=false", "--limit", "1000", "--json", "url,updatedAt"])
+        gh(&["search", "prs", "--owner", target, "--state", "open", "--draft=false", "--limit", "1000", "--json", "url,updatedAt"], Stdio::inherit())
     }
+    .filter(|o| o.status.success())
+    .map(|o| o.stdout)
     .ok_or_else(fail)?;
     let rows: Vec<CandidateRow> = parse_rows(&out).map_err(|_| fail())?;
     Ok(rows
@@ -75,16 +72,18 @@ pub fn list_candidates(target: &str) -> Result<Vec<Candidate>, String> {
         .collect())
 }
 
-/// The open pull requests of one repository, with their branches.
-pub fn list_refs(repo: &str) -> Result<Vec<Ref>, String> {
+/// The open pull requests of one repository, with their branches. Also returns gh's stderr,
+/// which the caller prints in repository order.
+pub fn list_refs(repo: &str) -> (Vec<u8>, Result<Vec<Ref>, String>) {
     let fail = || format!("pr-pick-rs: gh failed for repo {repo}");
-    let out = gh(&["pr", "list", "-R", repo, "--state", "open", "--limit", "1000", "--json", "url,baseRefName,headRefName,isCrossRepository"])
-        .ok_or_else(fail)?;
-    let rows: Vec<RefRow> = parse_rows(&out).map_err(|_| fail())?;
-    Ok(rows
-        .into_iter()
-        .map(|r| Ref { url: r.url, base: r.base, head: r.head, cross: r.cross })
-        .collect())
+    let out = gh(&["pr", "list", "-R", repo, "--state", "open", "--limit", "1000", "--json", "url,baseRefName,headRefName,isCrossRepository"], Stdio::piped());
+    let refs = out
+        .as_ref()
+        .filter(|o| o.status.success())
+        .and_then(|o| parse_rows::<RefRow>(&o.stdout).ok())
+        .ok_or_else(fail)
+        .map(|rows| rows.into_iter().map(|r| Ref { url: r.url, base: r.base, head: r.head, cross: r.cross }).collect());
+    (out.map(|o| o.stderr).unwrap_or_default(), refs)
 }
 
 /// The `owner/repo` part of a pull request URL, or `None` for another URL.

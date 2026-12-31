@@ -52,10 +52,15 @@ fn run(args: &[String]) -> Result<Output, String> {
     for t in &targets {
         lines.extend(github::list_candidates(t)?);
     }
+    let repos: Vec<String> = github::repos_of(&lines).into_iter().collect();
     let mut refs = Vec::new();
-    for repo in github::repos_of(&lines) {
-        refs.extend(github::list_refs(&repo)?);
-    }
+    run_chunks(&repos, |repo| github::list_refs(repo), |_, results| -> Result<(), String> {
+        for (stderr, rows) in results {
+            eprint!("{}", String::from_utf8_lossy(&stderr));
+            refs.extend(rows?);
+        }
+        Ok(())
+    })?;
 
     let state_map = state::read(&files.state)?;
     let mut ready_map = state::read(&files.ready)?;

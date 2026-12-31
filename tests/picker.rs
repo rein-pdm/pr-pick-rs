@@ -15,10 +15,12 @@ const P: &str = "https://github.com/o/r/pull";
 const OLD: &str = "2000-01-01T00:00:00Z";
 
 /// A stub gh: prints the rows of $STUB_URLS or $STUB_REFS, fails when $STUB_FAIL
-/// is set, and records its arguments in $GH_ARGS.
+/// is set, fails with an stderr line for the repository $STUB_FAIL_REPO, and records
+/// its arguments in $GH_ARGS.
 const GH_STUB: &str = r#"#!/bin/sh
 [ -z "${GH_ARGS:-}" ] || echo "$*" >> "$GH_ARGS"
 [ -z "${STUB_FAIL:-}" ] || exit 1
+[ -z "${STUB_FAIL_REPO:-}" ] || case "$*" in *"-R $STUB_FAIL_REPO "*) echo "gh: no access to $STUB_FAIL_REPO" >&2; exit 1;; esac
 case "$*" in
   *baseRefName*) cat "$STUB_REFS";;
   *) cat "$STUB_URLS";;
@@ -472,6 +474,31 @@ fn many_checks_run_eight_at_a_time_with_the_same_result() {
     }
     let cache = sb.dir.join("state").join(format!("{}.ready.json", today()));
     assert_eq!(read_json(&cache), Value::Object(expected));
+}
+
+#[test]
+fn failed_repository_reports_its_error_and_starts_no_later_chunk() {
+    // Ten repositories: the sorted order puts o/r3 in the first chunk of eight, and o/r8 and o/r9 in the second.
+    let urls: Vec<(String, &str)> = (1..=10).map(|i| (format!("https://github.com/o/r{i}/pull/1"), OLD)).collect();
+    let sb = Sandbox::new();
+    Fixture::new(&[]).urls(&urls).write(&sb);
+    let out = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
+        .arg("o")
+        .env("PATH", format!("{}:{}", sb.dir.join("bin").display(), std::env::var("PATH").unwrap_or_default()))
+        .env("STUB_FAIL_REPO", "o/r3")
+        .env("GH_ARGS", sb.dir.join("gh_args"))
+        .env("STUB_URLS", sb.dir.join("urls.json"))
+        .env("STUB_REFS", sb.dir.join("refs.json"))
+        .env("REIN_PROJECT_CLEANUP_STATE", sb.dir.join("state"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("gh: no access to o/r3"), "stderr: {err}");
+    assert!(err.contains("pr-pick-rs: gh failed for repo o/r3"), "stderr: {err}");
+    let gh_args = fs::read_to_string(sb.dir.join("gh_args")).unwrap();
+    assert!(!gh_args.contains("-R o/r8 ") && !gh_args.contains("-R o/r9 "), "a later chunk ran: {gh_args}");
 }
 
 fn fx_empty() -> Fixture {
