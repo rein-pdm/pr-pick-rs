@@ -66,9 +66,9 @@ mod tests {
                 format!("pr-pick-rs: system clock is before 1970, set the system clock (E_CLOCK): {}", clock()),
             ),
             (
-                Shared::NotObject { path: "/s".into(), detail: "d".into() }.into(),
+                Shared::NotObject { path: "/s".into(), what: "record of picks", detail: "d".into() }.into(),
                 "E_STATE_NOT_OBJECT",
-                "pr-pick-rs: /s is not a valid record of cleaned issues. Fix the file, or delete it (its recorded outcomes are lost) (E_STATE_NOT_OBJECT): d".to_string(),
+                "pr-pick-rs: /s is not a valid record of picks. Fix the file, or delete it (its recorded outcomes are lost) (E_STATE_NOT_OBJECT): d".to_string(),
             ),
             (
                 Shared::NoHome.into(),
@@ -91,9 +91,9 @@ mod tests {
                 format!("pr-pick-rs: gh failed for o, see the gh message above (E_GH): {}", std::process::ExitStatus::default()),
             ),
             (
-                Shared::GhParse { target: "o/r".into(), line: 1, column: 1 }.into(),
+                Shared::GhParse { target: "o/r".into(), what: "pull request list", line: 1, column: 1 }.into(),
                 "E_GH_PARSE",
-                "pr-pick-rs: gh output for o/r is not the expected issue list JSON, update gh and run again (E_GH_PARSE): line 1 column 1".to_string(),
+                "pr-pick-rs: gh output for o/r is not the expected pull request list JSON, update gh and run again (E_GH_PARSE): line 1 column 1".to_string(),
             ),
             (
                 Error::NotString { url: "/u".into() },

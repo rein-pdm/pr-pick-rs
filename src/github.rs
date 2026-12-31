@@ -1,9 +1,7 @@
-use crate::error::{Error, Shared};
+use crate::error::Error;
+use cleanup_next_issue_getter::github::{gh, parse_rows};
 use serde::Deserialize;
-use std::{
-    collections::BTreeSet,
-    process::{Command, Stdio},
-};
+use std::collections::BTreeSet;
 
 /// An open pull request that the picker may hand out.
 #[derive(Debug, Clone)]
@@ -41,32 +39,6 @@ struct RefRow {
     cross: bool,
 }
 
-/// Run `gh` and return its stdout, or an error when it fails.
-fn gh(args: &[&str], target: &str) -> Result<Vec<u8>, Shared> {
-    let out = Command::new("gh")
-        .args(args)
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|cause| Shared::GhSpawn { target: target.to_string(), cause })?;
-    if !out.status.success() {
-        return Err(Shared::GhExit { target: target.to_string(), status: out.status });
-    }
-    Ok(out.stdout)
-}
-
-/// Parse gh's JSON rows. Empty output counts as no rows, as jq did.
-fn parse_rows<T: serde::de::DeserializeOwned>(out: &[u8]) -> Result<Vec<T>, serde_json::Error> {
-    if out.iter().all(u8::is_ascii_whitespace) {
-        return Ok(Vec::new());
-    }
-    serde_json::from_slice(out)
-}
-
-/// The position of a parse failure. The text of `gh` output stays out of the error.
-fn parse_failed(target: &str, e: serde_json::Error) -> Shared {
-    Shared::GhParse { target: target.to_string(), line: e.line(), column: e.column() }
-}
-
 /// The open, non-draft pull requests of one target.
 pub fn list_candidates(target: &str) -> Result<Vec<Candidate>, Error> {
     let out = if target.contains('/') {
@@ -75,7 +47,7 @@ pub fn list_candidates(target: &str) -> Result<Vec<Candidate>, Error> {
         gh(&["search", "prs", "--owner", target, "--state", "open", "--draft=false", "--limit", "1000", "--json", "url,updatedAt"], target)
     }?;
     let rows: Vec<CandidateRow> =
-        parse_rows(&out).map_err(|e| parse_failed(target, e))?;
+        parse_rows(&out, target, "pull request list")?;
     Ok(rows
         .into_iter()
         .filter(|r| !r.is_draft)
@@ -87,7 +59,7 @@ pub fn list_candidates(target: &str) -> Result<Vec<Candidate>, Error> {
 pub fn list_refs(repo: &str) -> Result<Vec<Ref>, Error> {
     let out = gh(&["pr", "list", "-R", repo, "--state", "open", "--limit", "1000", "--json", "url,baseRefName,headRefName,isCrossRepository"], repo)?;
     let rows: Vec<RefRow> =
-        parse_rows(&out).map_err(|e| parse_failed(repo, e))?;
+        parse_rows(&out, repo, "pull request list")?;
     Ok(rows
         .into_iter()
         .map(|r| Ref { url: r.url, base: r.base, head: r.head, cross: r.cross })

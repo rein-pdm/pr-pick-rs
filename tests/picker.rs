@@ -169,7 +169,7 @@ fn gh_exit_line(target: &str) -> String {
 
 /// The line of `gh` output that is not JSON.
 fn gh_parse_line(target: &str) -> String {
-    format!("pr-pick-rs: gh output for {target} is not the expected issue list JSON, update gh and run again (E_GH_PARSE): line 1 column 2")
+    format!("pr-pick-rs: gh output for {target} is not the expected pull request list JSON, update gh and run again (E_GH_PARSE): line 1 column 2")
 }
 
 /// Write the fixture, pick for owner `o`, and return the pick.
@@ -401,7 +401,7 @@ fn state_that_is_not_an_object_fails_with_no_stdout() {
     fs::write(&path, "[]").unwrap();
     let out = run(&sb, &["o"]);
     assert_fails(&out, &format!(
-        "pr-pick-rs: {} is not a valid record of cleaned issues. Fix the file, or delete it (its recorded outcomes are lost) (E_STATE_NOT_OBJECT): expected a JSON object",
+        "pr-pick-rs: {} is not a valid record of picks. Fix the file, or delete it (its recorded outcomes are lost) (E_STATE_NOT_OBJECT): expected a JSON object",
         path.display()
     ));
 }
