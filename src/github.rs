@@ -81,7 +81,7 @@ pub fn list_candidates(target: &str) -> Result<Vec<Candidate>, Error> {
 
 /// The open pull requests of one repository, with their branches.
 pub fn list_refs(repo: &str) -> Result<Vec<Ref>, Error> {
-    let failed = |source| Error::Refs { repo: repo.to_string(), source };
+    let failed = |error| Error::Refs { repo: repo.to_string(), error };
     let out = gh(&["pr", "list", "-R", repo, "--state", "open", "--limit", "1000", "--json", "url,baseRefName,headRefName,isCrossRepository"], repo)
         .map_err(failed)?;
     let rows: Vec<RefRow> =

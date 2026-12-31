@@ -26,7 +26,7 @@ pub fn open() -> Result<Files, Error> {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join(".config/rein/project-cleanup"));
-    fs::create_dir_all(&dir).map_err(|source| Error::io(dir.clone(), source))?;
+    fs::create_dir_all(&dir).map_err(|source| Error::io(&dir, source))?;
 
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -51,7 +51,7 @@ pub fn open() -> Result<Files, Error> {
     };
     for path in [&files.state, &files.at, &files.ready] {
         if !path.exists() {
-            fs::write(path, "{}").map_err(|source| Error::io(path.to_path_buf(), source))?;
+            fs::write(path, "{}").map_err(|source| Error::io(path, source))?;
         }
     }
     Ok(files)
@@ -67,7 +67,7 @@ fn modified_within(path: &Path, limit: Duration) -> bool {
 
 /// Read a state file. It must hold one JSON object.
 pub fn read(path: &Path) -> Result<Json, Error> {
-    let text = fs::read_to_string(path).map_err(|source| Error::io(path.to_path_buf(), source))?;
+    let text = fs::read_to_string(path).map_err(|source| Error::io(path, source))?;
     let not_object = |detail: String| Shared::NotObject { path: path.display().to_string(), detail }.into();
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(map)) => Ok(map),
@@ -80,8 +80,8 @@ pub fn read(path: &Path) -> Result<Json, Error> {
 pub fn write(path: &Path, map: &Json) -> Result<(), Error> {
     let tmp = path.with_extension("tmp");
     let text = serde_json::to_string(map).map_err(|source| Error::Json { source })?;
-    fs::write(&tmp, text).map_err(|source| Error::io(tmp.clone(), source))?;
-    fs::rename(&tmp, path).map_err(|source| Error::io(path.to_path_buf(), source))
+    fs::write(&tmp, text).map_err(|source| Error::io(&tmp, source))?;
+    fs::rename(&tmp, path).map_err(|source| Error::io(path, source))
 }
 
 /// The UTC calendar day of a Unix time, as `YYYY-MM-DD`.

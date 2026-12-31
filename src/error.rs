@@ -1,21 +1,28 @@
 //! Every failure of a run. `code()` is stable; `Display` is the one stderr line.
 pub use cleanup_next_issue_getter::error::Error as Shared;
-use std::path::PathBuf;
+use std::path::Path;
 
 /// The shared failures, plus the ones that only the picker has.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("pr-pick-rs: {}", sentence(.0))]
-    Shared(#[from] Shared),
+    Shared(Shared),
     /// A shared `gh` failure of a repo's pull request refs, not of a target.
     #[error("pr-pick-rs: gh failed for repo {repo}")]
-    Refs { repo: String, source: Shared },
+    Refs { repo: String, error: Shared },
     #[error("pr-pick-rs: {source}")]
     Json { source: serde_json::Error },
     #[error("pr-pick-rs: state of {url} is not a string")]
     NotString { url: String },
     #[error("pr-pick-rs: bad pass count in {entry}")]
     BadPass { entry: String },
+}
+
+// Not `#[from]`: that makes the getter's error, which names the getter, the `source()`.
+impl From<Shared> for Error {
+    fn from(error: Shared) -> Self {
+        Error::Shared(error)
+    }
 }
 
 /// The picker's own words for a shared failure.
@@ -31,15 +38,15 @@ fn sentence(err: &Shared) -> String {
 }
 
 impl Error {
-    pub fn io(path: PathBuf, source: std::io::Error) -> Self {
-        Shared::io(&path, source).into()
+    pub fn io(path: &Path, source: std::io::Error) -> Self {
+        Shared::io(path, source).into()
     }
 
     // code() is read by the tests only; the binary prints the line, not the code.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn code(&self) -> &'static str {
         match self {
-            Error::Shared(source) | Error::Refs { source, .. } => source.code(),
+            Error::Shared(error) | Error::Refs { error, .. } => error.code(),
             Error::Json { .. } => "E_JSON",
             Error::NotString { .. } => "E_STATE_NOT_STRING",
             Error::BadPass { .. } => "E_BAD_PASS",
@@ -50,6 +57,7 @@ impl Error {
 #[cfg(test)]
 mod tests {
     use super::{Error, Shared};
+    use std::error::Error as _;
     use std::{io, time::{Duration, UNIX_EPOCH}};
 
     #[test]
@@ -59,7 +67,7 @@ mod tests {
         let cases = [
             (Shared::BadTarget { target: "x".into() }.into(), "E_BAD_TARGET", "pr-pick-rs: bad target x".to_string()),
             (
-                Error::io("/p".into(), io::Error::other("denied")),
+                Error::io("/p".as_ref(), io::Error::other("denied")),
                 "E_IO",
                 "pr-pick-rs: /p: denied".to_string(),
             ),
@@ -69,6 +77,7 @@ mod tests {
                 "E_STATE_NOT_OBJECT",
                 "pr-pick-rs: /s is not a JSON object".to_string(),
             ),
+            (Shared::NoHome.into(), "E_NO_HOME", "pr-pick-rs: HOME is not set or is empty".to_string()),
             (Error::Json { source: parse() }, "E_JSON", format!("pr-pick-rs: {}", parse())),
             (
                 Shared::Gh { target: "o".into(), detail: "d".into() }.into(),
@@ -76,7 +85,7 @@ mod tests {
                 "pr-pick-rs: gh failed for target o".to_string(),
             ),
             (
-                Error::Refs { repo: "o/r".into(), source: Shared::GhParse { target: "o/r".into(), source: parse() } },
+                Error::Refs { repo: "o/r".into(), error: Shared::GhParse { target: "o/r".into(), source: parse() } },
                 "E_GH_PARSE",
                 "pr-pick-rs: gh failed for repo o/r".to_string(),
             ),
@@ -94,6 +103,7 @@ mod tests {
         for (err, code, line) in cases {
             assert_eq!(err.code(), code);
             assert_eq!(err.to_string(), line);
+            assert!(err.source().is_none_or(|c| !c.to_string().starts_with("cleanup-next-issue-getter:")));
         }
     }
 }
