@@ -19,7 +19,7 @@ const OLD: &str = "2000-01-01T00:00:00Z";
 /// is set, and records its arguments in $GH_ARGS.
 const GH_STUB: &str = r#"#!/bin/sh
 [ -z "${GH_ARGS:-}" ] || echo "$*" >> "$GH_ARGS"
-[ -z "${STUB_FAIL:-}" ] || { echo "gh: first" >&2; echo "gh: second" >&2; exit 1; }
+[ -z "${STUB_FAIL:-}" ] || { [ "$STUB_FAIL" = silent ] || { echo "gh: first" >&2; echo "gh: second" >&2; }; exit 1; }
 case "$*" in
   *baseRefName*) cat "$STUB_REFS";;
   *) cat "$STUB_URLS";;
@@ -569,4 +569,41 @@ fn bad_state_file_names_the_file() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(stderr.contains(".json is not a JSON object"), "stderr: {stderr}");
+}
+
+#[test]
+fn gh_failure_names_the_target_and_the_next_step() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    let out = run_with(&sb, &["o"], |c| {
+        c.env("STUB_FAIL", "silent");
+    });
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("gh failed for o"), "stderr: {stderr}");
+    assert!(stderr.contains("no output on stderr"), "stderr: {stderr}");
+    assert!(stderr.contains("gh auth status"), "stderr: {stderr}");
+}
+
+#[test]
+fn bad_state_entries_name_the_pull_request_and_the_state_file() {
+    let day = today();
+    let cases = [
+        (json!(5), "is not a string"),
+        (json!("reviewed:x"), "has a pass count that is not a number"),
+    ];
+    for (entry, want) in cases {
+        let sb = Sandbox::new();
+        let fx = Fixture::new(&[]).urls(&[old(1)]);
+        fx.write(&sb);
+        let state_file = sb.dir.join(format!("state/{day}.json"));
+        fs::write(&state_file, json!({ url(1): entry }).to_string()).unwrap();
+        let out = run(&sb, &["o"]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains(&url(1)), "stderr: {stderr}");
+        assert!(stderr.contains(&format!("{day}.json")), "stderr: {stderr}");
+        assert!(stderr.contains(want), "stderr: {stderr}");
+    }
 }

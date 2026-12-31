@@ -37,9 +37,11 @@ pub enum Error {
         path: PathBuf,
         source: serde_json::Error,
     },
+    #[error("{}: entry for {url} {detail}. Expected a string such as \"reviewed:1\". Fix that entry, or delete the file to start the day again", path.display())]
+    StateEntry { path: PathBuf, url: String, detail: String },
     #[error("{} is not a JSON object. Expected {{\"<pull request url>\": value}}. Fix the file, or delete it to start the day again", path.display())]
     StateNotObject { path: PathBuf },
-    #[error("cannot encode state for {}: {source}", path.display())]
+    #[error("cannot encode state for {}: {source}. This is a bug in pr-pick-rs; report it", path.display())]
     Encode {
         path: PathBuf,
         source: serde_json::Error,
@@ -62,6 +64,7 @@ impl Error {
             Error::StateNotObject { .. } | Error::StateParse { .. } => "E_STATE_NOT_OBJECT",
             Error::GhSpawn { .. } | Error::GhFailed { .. } => "E_GH",
             Error::GhParse { .. } => "E_GH_PARSE",
+            Error::StateEntry { .. } => "E_STATE_ENTRY",
             Error::PrState { .. } => "E_PR_STATE",
         }
     }

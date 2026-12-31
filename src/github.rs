@@ -49,7 +49,10 @@ fn gh(target: &str, args: &[&str]) -> Result<Vec<u8>, Error> {
         .output()
         .map_err(|source| Error::GhSpawn { target: target.into(), source })?;
     if !out.status.success() {
-        let stderr = one_line(&out.stderr);
+        let mut stderr = one_line(&out.stderr);
+        if stderr.is_empty() {
+            stderr = "no output on stderr".into();
+        }
         return Err(Error::GhFailed { target: target.into(), status: out.status, stderr });
     }
     Ok(out.stdout)

@@ -93,7 +93,7 @@ fn run(args: &[String]) -> Result<Output, String> {
     }
 
     let at_map = state::read(&files.at).map_err(|e| e.to_string())?;
-    Ok(match pick::next(&lines, &state_map, &at_map, &ready, &refs)? {
+    Ok(match pick::next(&lines, &state_map, &at_map, &ready, &refs, &files.state).map_err(|e| e.to_string())? {
         Some(p) => Output { pr: p.pr, pass: p.pass, retry: p.retry, none: false },
         None => Output { pr: "-".into(), pass: "0".into(), retry: false, none: true },
     })
