@@ -1,3 +1,4 @@
+use crate::error::Error;
 use crate::github::{Candidate, Ref};
 use crate::state::Json;
 use serde_json::Value;
@@ -70,7 +71,7 @@ pub fn next(
     at: &Json,
     ready: &HashSet<String>,
     refs: &[Ref],
-) -> Result<Option<Pick>, String> {
+) -> Result<Option<Pick>, Error> {
     let stack = Stack::new(refs);
     let mut ranked: Vec<Ranked> = Vec::new();
 
@@ -81,11 +82,11 @@ pub fn next(
                 ranked.push(Ranked { pick: Pick { pr: url.into(), pass: "1".into(), retry: false }, rank: 1 });
                 continue;
             }
-            Some(v) => v.as_str().ok_or_else(|| format!("pr-pick-rs: state of {url} is not a string"))?,
+            Some(v) => v.as_str().ok_or_else(|| Error::NotString { url: url.to_string() })?,
         };
 
         if let Some(n) = entry.strip_prefix("reviewed:") {
-            let n: u64 = n.parse().map_err(|_| format!("pr-pick-rs: bad pass count in {entry}"))?;
+            let n: u64 = n.parse().map_err(|_| Error::BadPass { entry: entry.to_string() })?;
             let rank = if ready.contains(url) {
                 -1
             } else {

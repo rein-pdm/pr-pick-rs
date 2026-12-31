@@ -1,5 +1,6 @@
 //! Print the next open pull request to handle for rein pr-pick.
 
+mod error;
 mod github;
 mod pick;
 mod state;
@@ -33,14 +34,14 @@ fn main() -> ExitCode {
             println!("{}", serde_json::to_string_pretty(&out).expect("output serializes"));
             ExitCode::SUCCESS
         }
-        Err(msg) => {
-            eprintln!("{msg}");
+        Err(err) => {
+            eprintln!("{err}");
             ExitCode::from(1)
         }
     }
 }
 
-fn run(args: &[String]) -> Result<Output, String> {
+fn run(args: &[String]) -> Result<Output, error::Error> {
     let targets = args.iter().map(|a| target::normalize(a)).collect::<Result<Vec<_>, _>>()?;
     let files = state::open()?;
 

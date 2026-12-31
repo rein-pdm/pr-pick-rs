@@ -15,12 +15,13 @@ const P: &str = "https://github.com/o/r/pull";
 const OLD: &str = "2000-01-01T00:00:00Z";
 
 /// A stub gh: prints the rows of $STUB_URLS or $STUB_REFS, fails when $STUB_FAIL
-/// is set, and records its arguments in $GH_ARGS.
+/// is set (or, for the refs call only, when $STUB_FAIL_REFS is set), and records
+/// its arguments in $GH_ARGS.
 const GH_STUB: &str = r#"#!/bin/sh
 [ -z "${GH_ARGS:-}" ] || echo "$*" >> "$GH_ARGS"
 [ -z "${STUB_FAIL:-}" ] || exit 1
 case "$*" in
-  *baseRefName*) cat "$STUB_REFS";;
+  *baseRefName*) [ -z "${STUB_FAIL_REFS:-}" ] || exit 1; cat "$STUB_REFS";;
   *) cat "$STUB_URLS";;
 esac
 "#;
@@ -134,6 +135,11 @@ fn today() -> String {
 
 /// Run the picker on `targets` with the sandbox's stubs.
 fn run(sb: &Sandbox, targets: &[&str]) -> Output {
+    run_with(sb, targets, &[])
+}
+
+/// Run the picker on `targets` with the sandbox's stubs, then the `extra` environment.
+fn run_with(sb: &Sandbox, targets: &[&str], extra: &[(&str, &str)]) -> Output {
     let path = format!("{}:{}", sb.dir.join("bin").display(), std::env::var("PATH").unwrap_or_default());
     Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
         .args(targets)
@@ -144,8 +150,16 @@ fn run(sb: &Sandbox, targets: &[&str]) -> Output {
         .env("STUB_REFS", sb.dir.join("refs.json"))
         .env("READY_FILE", sb.dir.join("ready"))
         .env("CALLS_FILE", sb.dir.join("calls"))
+        .envs(extra.iter().copied())
         .output()
         .unwrap()
+}
+
+/// The run must exit 1, print nothing on stdout, and print exactly this stderr line.
+fn assert_fails(out: &Output, line: &str) {
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty(), "stdout was not empty");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), format!("{line}\n"));
 }
 
 /// Write the fixture, pick for owner `o`, and return the pick.
@@ -312,8 +326,7 @@ fn bad_target_fails_with_no_stdout() {
     fx_empty().write(&sb);
     for bad in ["version=v0.5.0", "https://gitlab.com/o/r/x", "a/b/c"] {
         let out = run(&sb, &[bad]);
-        assert_eq!(out.status.code(), Some(1), "target {bad}");
-        assert!(out.stdout.is_empty(), "target {bad} printed stdout");
+        assert_fails(&out, &format!("pr-pick-rs: bad target {bad}"));
     }
 }
 
@@ -330,8 +343,71 @@ fn gh_failure_fails_with_no_stdout() {
         .env("REIN_PROJECT_CLEANUP_STATE", sb.dir.join("state"))
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    assert!(out.stdout.is_empty());
+    assert_fails(&out, "pr-pick-rs: gh failed for target o");
+}
+
+#[test]
+fn gh_bad_json_target_fails_with_no_stdout() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    fs::write(sb.dir.join("urls.json"), "not json").unwrap();
+    let out = run(&sb, &["o"]);
+    assert_fails(&out, "pr-pick-rs: gh failed for target o");
+}
+
+#[test]
+fn gh_refs_failure_fails_with_no_stdout() {
+    let sb = Sandbox::new();
+    fx_empty().urls(&[old(1)]).write(&sb);
+    let out = run_with(&sb, &["o"], &[("STUB_FAIL_REFS", "1")]);
+    assert_fails(&out, "pr-pick-rs: gh failed for repo o/r");
+}
+
+#[test]
+fn gh_bad_json_repo_fails_with_no_stdout() {
+    let sb = Sandbox::new();
+    fx_empty().urls(&[old(1)]).write(&sb);
+    fs::write(sb.dir.join("refs.json"), "not json").unwrap();
+    let out = run(&sb, &["o"]);
+    assert_fails(&out, "pr-pick-rs: gh failed for repo o/r");
+}
+
+#[test]
+fn unusable_state_folder_fails_with_no_stdout() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    fs::write(sb.dir.join("file"), "").unwrap();
+    let state = sb.dir.join("file/state");
+    let out = run_with(&sb, &["o"], &[("REIN_PROJECT_CLEANUP_STATE", state.to_str().unwrap())]);
+    assert_fails(&out, &format!("pr-pick-rs: {}: Not a directory (os error 20)", state.display()));
+}
+
+#[test]
+fn state_that_is_not_an_object_fails_with_no_stdout() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    let path = sb.dir.join("state").join(format!("{}.json", today()));
+    fs::write(&path, "[]").unwrap();
+    let out = run(&sb, &["o"]);
+    assert_fails(&out, &format!("pr-pick-rs: {} is not a JSON object", path.display()));
+}
+
+#[test]
+fn state_entry_that_is_not_a_string_fails_with_no_stdout() {
+    let sb = Sandbox::new();
+    fx_empty().urls(&[old(1)]).write(&sb);
+    let path = sb.dir.join("state").join(format!("{}.json", today()));
+    fs::write(&path, format!(r#"{{"{}": 5}}"#, url(1))).unwrap();
+    let out = run(&sb, &["o"]);
+    assert_fails(&out, &format!("pr-pick-rs: state of {} is not a string", url(1)));
+}
+
+#[test]
+fn bad_pass_count_fails_with_no_stdout() {
+    let sb = Sandbox::new();
+    Fixture::new(&[st(1, "reviewed:x")]).urls(&[old(1)]).write(&sb);
+    let out = run(&sb, &["o"]);
+    assert_fails(&out, "pr-pick-rs: bad pass count in reviewed:x");
 }
 
 #[test]

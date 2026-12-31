@@ -1,5 +1,7 @@
+use crate::error::Error;
+
 /// Turn a target (owner, owner/repo, or GitHub URL) into `owner` or `owner/repo`.
-pub fn normalize(raw: &str) -> Result<String, String> {
+pub fn normalize(raw: &str) -> Result<String, Error> {
     let mut t = raw;
     if t.starts_with("http") {
         if let Some(i) = t.find("://") {
@@ -18,7 +20,7 @@ pub fn normalize(raw: &str) -> Result<String, String> {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
     };
     if parts.len() > 2 || !parts.iter().all(valid_part) {
-        return Err(format!("pr-pick-rs: bad target {raw}"));
+        return Err(Error::BadTarget { target: raw.to_string() });
     }
     Ok(t.to_string())
 }

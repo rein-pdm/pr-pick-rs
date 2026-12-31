@@ -1,3 +1,4 @@
+use crate::error::Error;
 use serde_json::{Map, Value};
 use std::{
     env, fs,
@@ -19,17 +20,17 @@ pub fn home() -> PathBuf {
 }
 
 /// Open the state files. The day comes from the run file while the run is active.
-pub fn open() -> Result<Files, String> {
+pub fn open() -> Result<Files, Error> {
     let dir = env::var("REIN_PROJECT_CLEANUP_STATE")
         .ok()
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join(".config/rein/project-cleanup"));
-    fs::create_dir_all(&dir).map_err(|e| format!("pr-pick-rs: {}: {e}", dir.display()))?;
+    fs::create_dir_all(&dir).map_err(|source| Error::Io { path: dir.clone(), source })?;
 
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|e| format!("pr-pick-rs: clock: {e}"))?
+        .map_err(|source| Error::Clock { source })?
         .as_secs();
     let mut day = utc_day(now);
     // shortcut: a run with no record for 6 hours counts as over, upgrade when a pass can wait longer than that between records.
@@ -50,7 +51,7 @@ pub fn open() -> Result<Files, String> {
     };
     for path in [&files.state, &files.at, &files.ready] {
         if !path.exists() {
-            fs::write(path, "{}").map_err(|e| format!("pr-pick-rs: {}: {e}", path.display()))?;
+            fs::write(path, "{}").map_err(|source| Error::Io { path: path.to_path_buf(), source })?;
         }
     }
     Ok(files)
@@ -65,20 +66,20 @@ fn modified_within(path: &Path, limit: Duration) -> bool {
 }
 
 /// Read a state file. It must hold one JSON object.
-pub fn read(path: &Path) -> Result<Json, String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("pr-pick-rs: {}: {e}", path.display()))?;
+pub fn read(path: &Path) -> Result<Json, Error> {
+    let text = fs::read_to_string(path).map_err(|source| Error::Io { path: path.to_path_buf(), source })?;
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(map)) => Ok(map),
-        _ => Err(format!("pr-pick-rs: {} is not a JSON object", path.display())),
+        _ => Err(Error::NotObject { path: path.to_path_buf() }),
     }
 }
 
 /// Write a state file through a temporary file, so a crash never leaves half a file.
-pub fn write(path: &Path, map: &Json) -> Result<(), String> {
+pub fn write(path: &Path, map: &Json) -> Result<(), Error> {
     let tmp = path.with_extension("tmp");
-    let text = serde_json::to_string(map).map_err(|e| format!("pr-pick-rs: {e}"))?;
-    fs::write(&tmp, text).map_err(|e| format!("pr-pick-rs: {}: {e}", tmp.display()))?;
-    fs::rename(&tmp, path).map_err(|e| format!("pr-pick-rs: {}: {e}", path.display()))
+    let text = serde_json::to_string(map).map_err(|source| Error::Json { source })?;
+    fs::write(&tmp, text).map_err(|source| Error::Io { path: tmp.clone(), source })?;
+    fs::rename(&tmp, path).map_err(|source| Error::Io { path: path.to_path_buf(), source })
 }
 
 /// The UTC calendar day of a Unix time, as `YYYY-MM-DD`.
