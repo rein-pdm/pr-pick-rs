@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::{
     collections::HashSet,
     env, fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
 };
@@ -25,7 +26,7 @@ struct Output {
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
-        eprintln!("usage: pr-pick-rs <owner|owner/repo>...");
+        let _ = writeln!(io::stderr(), "usage: pr-pick-rs <owner|owner/repo>...");
         return ExitCode::from(2);
     }
     match run(&args) {
@@ -34,7 +35,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(msg) => {
-            eprintln!("{msg}");
+            let _ = writeln!(io::stderr(), "{msg}");
             ExitCode::from(1)
         }
     }
