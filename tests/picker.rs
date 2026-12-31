@@ -454,6 +454,18 @@ fn merge_ready_check_is_cached_by_update_time() {
     assert_eq!(calls_after_second, calls_after_first);
 }
 
+#[test]
+fn many_candidates_take_a_fixed_number_of_gh_calls() {
+    let sb = Sandbox::new();
+    let urls: Vec<(String, &str)> = (1..=150).map(old).collect();
+    Fixture::new(&[]).urls(&urls).write(&sb);
+    let args = sb.dir.join("gh_args");
+    let out = run_with(&sb, &["o"], &[("GH_ARGS", args.to_str().unwrap())]);
+    assert!(out.status.success(), "picker failed: {}", String::from_utf8_lossy(&out.stderr));
+    // One search call for the candidates, one refs call for the repository.
+    assert_eq!(fs::read_to_string(&args).unwrap().lines().count(), 2);
+}
+
 fn fx_empty() -> Fixture {
     Fixture::new(&[])
 }
