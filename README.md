@@ -16,6 +16,19 @@ arguments, `1` for a bad target or a failed `gh` call.
 It needs the GitHub CLI (`gh`) on `PATH`, and `bash` for the pr-handling
 `pr-state.sh` script.
 
+## Pick file path
+
+`mark-pr-as-locally-selected-for-work` prints the path of the pick file for the
+given targets. The file name is the POSIX `cksum` of the targets, one per line,
+so runs on other targets do not overwrite each other's pick. It creates the state
+folder. It replaces the `scripts/pick-file.sh` of the rein pr-pick program.
+
+```sh
+mark-pr-as-locally-selected-for-work tupe12334
+```
+
+Exit codes: `2` for no arguments.
+
 ## State
 
 - `REIN_PROJECT_CLEANUP_STATE`: state folder. Default `~/.config/rein/project-cleanup`.
