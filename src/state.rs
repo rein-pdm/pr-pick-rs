@@ -17,7 +17,10 @@ pub struct Files {
 
 /// Open the state files. The day comes from the run file while the run is active.
 pub fn open() -> Result<Files, Error> {
-    let dir = match env::var("REIN_PROJECT_CLEANUP_STATE").ok().filter(|v| !v.is_empty()) {
+    let dir = match env::var("REIN_PROJECT_CLEANUP_STATE")
+        .ok()
+        .filter(|v| !v.is_empty())
+    {
         Some(dir) => PathBuf::from(dir),
         None => state::home()?.join(".config/rein/project-cleanup"),
     };
@@ -30,12 +33,12 @@ pub fn open() -> Result<Files, Error> {
     let mut day = utc_day(now);
     // shortcut: a run with no record for 6 hours counts as over, upgrade when a pass can wait longer than that between records.
     let run = dir.join("run");
-    if modified_within(&run, Duration::from_secs(360 * 60)) {
-        if let Ok(text) = fs::read_to_string(&run) {
-            let d = text.trim_end_matches('\n');
-            if !d.is_empty() {
-                day = d.to_string();
-            }
+    if modified_within(&run, Duration::from_secs(360 * 60))
+        && let Ok(text) = fs::read_to_string(&run)
+    {
+        let d = text.trim_end_matches('\n');
+        if !d.is_empty() {
+            day = d.to_string();
         }
     }
 
@@ -60,17 +63,9 @@ fn modified_within(path: &Path, limit: Duration) -> bool {
         .is_some_and(|age| age < limit)
 }
 
-/// Read a state file. It must hold one JSON object.
-pub fn read(path: &Path) -> Result<Json, Error> {
-    Ok(state::read(path, "record of picks")?)
-}
-
-/// Read a cache file. A bad file gets its own line that names the file kind and what a delete loses.
-pub fn read_cache(path: &Path, what: &'static str, on_delete: &'static str) -> Result<Json, Error> {
-    state::read(path, what).map_err(|error| match error {
-        Shared::NotObject { path, detail, .. } => Error::BadCache { path, what, on_delete, detail },
-        other => other.into(),
-    })
+/// Read a state or cache file. It must hold one JSON object; `what` names it in the error.
+pub fn read(path: &Path, what: &'static str) -> Result<Json, Error> {
+    Ok(state::read(path, what)?)
 }
 
 /// Write a state file through a temporary file, so a crash never leaves half a file.

@@ -9,12 +9,14 @@ pub enum Error {
     Shared(Shared),
     #[error("pr-pick-rs: could not encode the state as JSON, report this bug (E_JSON): {source}")]
     Json { source: serde_json::Error },
-    #[error("pr-pick-rs: state of {url} is not a string, fix or remove its entry in today's state file (E_STATE_NOT_STRING)")]
+    #[error(
+        "pr-pick-rs: state of {url} is not a string, fix or remove its entry in today's state file (E_STATE_NOT_STRING)"
+    )]
     NotString { url: String },
-    #[error("pr-pick-rs: bad pass count in the state of {url}, fix or remove its entry in today's state file (E_BAD_PASS): {entry}")]
+    #[error(
+        "pr-pick-rs: bad pass count in the state of {url}, fix or remove its entry in today's state file (E_BAD_PASS): {entry}"
+    )]
     BadPass { url: String, entry: String },
-    #[error("pr-pick-rs: {path} is not a valid {what}. Fix the file, or delete it ({on_delete}) (E_CACHE_NOT_OBJECT): {detail}")]
-    BadCache { path: String, what: &'static str, on_delete: &'static str, detail: String },
 }
 
 // Not `#[from]`: that makes the getter's error, which names the getter, the `source()`.
@@ -37,7 +39,6 @@ impl Error {
             Error::Json { .. } => "E_JSON",
             Error::NotString { .. } => "E_STATE_NOT_STRING",
             Error::BadPass { .. } => "E_BAD_PASS",
-            Error::BadCache { .. } => "E_CACHE_NOT_OBJECT",
         }
     }
 }
@@ -46,11 +47,18 @@ impl Error {
 mod tests {
     use super::{Error, Shared};
     use std::error::Error as _;
-    use std::{io, time::{Duration, UNIX_EPOCH}};
+    use std::{
+        io,
+        time::{Duration, UNIX_EPOCH},
+    };
 
     #[test]
     fn codes_and_lines_are_stable() {
-        let clock = || UNIX_EPOCH.duration_since(UNIX_EPOCH + Duration::from_secs(5)).unwrap_err();
+        let clock = || {
+            UNIX_EPOCH
+                .duration_since(UNIX_EPOCH + Duration::from_secs(5))
+                .unwrap_err()
+        };
         let parse = || serde_json::from_str::<u8>("x").unwrap_err();
         let cases = [
             (
@@ -61,7 +69,7 @@ mod tests {
             (
                 Error::io("/p".as_ref(), io::Error::other("denied")),
                 "E_IO",
-                "pr-pick-rs: could not use /p, check its permissions and free disk space (E_IO): denied".to_string(),
+                "pr-pick-rs: could not use /p, fix the cause and run again (E_IO): denied".to_string(),
             ),
             (
                 Shared::Clock { cause: clock() }.into(),
@@ -71,7 +79,7 @@ mod tests {
             (
                 Shared::NotObject { path: "/s".into(), what: "record of picks", detail: "d".into() }.into(),
                 "E_STATE_NOT_OBJECT",
-                "pr-pick-rs: /s is not a valid record of picks. Fix the file, or delete it (its recorded outcomes are lost) (E_STATE_NOT_OBJECT): d".to_string(),
+                "pr-pick-rs: /s is not a valid record of picks. Fix the file, or delete it (the data in it is lost) (E_STATE_NOT_OBJECT): d".to_string(),
             ),
             (
                 Shared::NoHome.into(),
@@ -86,7 +94,7 @@ mod tests {
             (
                 Shared::GhSpawn { target: "o".into(), cause: io::Error::other("missing") }.into(),
                 "E_GH_SPAWN",
-                "pr-pick-rs: could not run gh for o, gh must be installed and on PATH (E_GH_SPAWN): missing".to_string(),
+                "pr-pick-rs: could not run gh for o, fix the cause and run again (E_GH_SPAWN): missing".to_string(),
             ),
             (
                 Shared::GhExit { target: "o".into(), status: Default::default() }.into(),
@@ -108,16 +116,14 @@ mod tests {
                 "E_BAD_PASS",
                 "pr-pick-rs: bad pass count in the state of /u, fix or remove its entry in today's state file (E_BAD_PASS): reviewed:x".to_string(),
             ),
-            (
-                Error::BadCache { path: "/c".into(), what: "ready cache", on_delete: "d", detail: "x".into() },
-                "E_CACHE_NOT_OBJECT",
-                "pr-pick-rs: /c is not a valid ready cache. Fix the file, or delete it (d) (E_CACHE_NOT_OBJECT): x".to_string(),
-            ),
         ];
         for (err, code, line) in cases {
             assert_eq!(err.code(), code);
             assert_eq!(err.to_string(), line);
-            assert!(err.source().is_none_or(|c| !c.to_string().starts_with("cleanup-next-issue-getter:")));
+            assert!(
+                err.source()
+                    .is_none_or(|c| !c.to_string().starts_with("cleanup-next-issue-getter:"))
+            );
         }
     }
 }

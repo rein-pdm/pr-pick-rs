@@ -2,7 +2,7 @@
 //! stub `pr-state.sh`, in a temp folder that holds the state files.
 #![cfg(unix)]
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
@@ -77,14 +77,23 @@ struct Fixture {
 impl Fixture {
     /// `state` maps a pull request url to its state text, as the state file does.
     fn new(state: &[(String, &str)]) -> Self {
-        Fixture { state: obj(state), at: json!({}), urls: vec![], ready: vec![], refs: vec![] }
+        Fixture {
+            state: obj(state),
+            at: json!({}),
+            urls: vec![],
+            ready: vec![],
+            refs: vec![],
+        }
     }
     fn at(mut self, at: &[(String, &str)]) -> Self {
         self.at = obj(at);
         self
     }
     fn urls(mut self, urls: &[(String, &str)]) -> Self {
-        self.urls = urls.iter().map(|(u, t)| (u.clone(), t.to_string())).collect();
+        self.urls = urls
+            .iter()
+            .map(|(u, t)| (u.clone(), t.to_string()))
+            .collect();
         self
     }
     fn ready(mut self, ready: &[String]) -> Self {
@@ -93,7 +102,10 @@ impl Fixture {
     }
     /// A stack line: the pull request, its base branch, its head branch and whether its head is a fork.
     fn refs(mut self, refs: &[(String, &str, &str, bool)]) -> Self {
-        self.refs = refs.iter().map(|(u, b, h, c)| (u.clone(), b.to_string(), h.to_string(), *c)).collect();
+        self.refs = refs
+            .iter()
+            .map(|(u, b, h, c)| (u.clone(), b.to_string(), h.to_string(), *c))
+            .collect();
         self
     }
     /// Write the fixture into the sandbox's state folder and stub inputs.
@@ -114,12 +126,22 @@ impl Fixture {
             .map(|(u, b, h, c)| json!({"url": u, "baseRefName": b, "headRefName": h, "isCrossRepository": c}))
             .collect();
         write_json(&sb.dir.join("refs.json"), &Value::Array(refs));
-        fs::write(sb.dir.join("ready"), self.ready.iter().map(|u| format!("{u}\n")).collect::<String>()).unwrap();
+        fs::write(
+            sb.dir.join("ready"),
+            self.ready
+                .iter()
+                .map(|u| format!("{u}\n"))
+                .collect::<String>(),
+        )
+        .unwrap();
     }
 }
 
 fn obj(pairs: &[(String, &str)]) -> Value {
-    let map: Map<String, Value> = pairs.iter().map(|(k, v)| (k.clone(), Value::String(v.to_string()))).collect();
+    let map: Map<String, Value> = pairs
+        .iter()
+        .map(|(k, v)| (k.clone(), Value::String(v.to_string())))
+        .collect();
     Value::Object(map)
 }
 
@@ -140,7 +162,11 @@ fn run(sb: &Sandbox, targets: &[&str]) -> Output {
 
 /// Run the picker on `targets` with the sandbox's stubs, then the `extra` environment.
 fn run_with(sb: &Sandbox, targets: &[&str], extra: &[(&str, &str)]) -> Output {
-    let path = format!("{}:{}", sb.dir.join("bin").display(), std::env::var("PATH").unwrap_or_default());
+    let path = format!(
+        "{}:{}",
+        sb.dir.join("bin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
         .args(targets)
         .env("PATH", path)
@@ -162,14 +188,18 @@ fn assert_fails(out: &Output, line: &str) {
     assert_eq!(String::from_utf8_lossy(&out.stderr), format!("{line}\n"));
 }
 
-/// The line of a `gh` call that exited 1.
+/// The stderr of a `gh` call that exited 1 with no message: the library's block, then our line.
 fn gh_exit_line(target: &str) -> String {
-    format!("pr-pick-rs: gh failed for {target}, see the gh message above (E_GH): exit status: 1")
+    format!(
+        "gh messages for {target}:\ngh printed no message, run `gh auth status` and run again (E_GH)\npr-pick-rs: gh failed for {target}, see the gh message above (E_GH): exit status: 1"
+    )
 }
 
 /// The line of `gh` output that is not JSON.
 fn gh_parse_line(target: &str) -> String {
-    format!("pr-pick-rs: gh output for {target} is not the expected pull request list JSON, update gh and run again (E_GH_PARSE): line 1 column 2")
+    format!(
+        "pr-pick-rs: gh output for {target} is not the expected pull request list JSON, update gh and run again (E_GH_PARSE): line 1 column 2"
+    )
 }
 
 /// Write the fixture, pick for owner `o`, and return the pick.
@@ -177,7 +207,11 @@ fn picked(fx: &Fixture) -> Value {
     let sb = Sandbox::new();
     fx.write(&sb);
     let out = run(&sb, &["o"]);
-    assert!(out.status.success(), "picker failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "picker failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
@@ -243,7 +277,11 @@ fn new_is_picked_after_retry_is_skipped() {
 
 #[test]
 fn all_handled_gives_none() {
-    let fx = Fixture::new(&[st(6, "done"), st(7, "open"), st(8, "blocked")]).urls(&[old(6), old(7), old(8)]);
+    let fx = Fixture::new(&[st(6, "done"), st(7, "open"), st(8, "blocked")]).urls(&[
+        old(6),
+        old(7),
+        old(8),
+    ]);
     assert_eq!(picked(&fx), none_json());
 }
 
@@ -298,19 +336,25 @@ fn not_ready_reviewed_stays_last() {
 
 #[test]
 fn parent_comes_before_children() {
-    let fx = Fixture::new(&[]).urls(&[old(1), old(2), old(3)]).refs(&stack());
+    let fx = Fixture::new(&[])
+        .urls(&[old(1), old(2), old(3)])
+        .refs(&stack());
     assert_eq!(picked(&fx), pick_json(&url(3), "1", false));
 }
 
 #[test]
 fn depth_only_breaks_rank_ties() {
-    let fx = Fixture::new(&[st(3, "started:1")]).urls(&[old(1), old(2), old(3)]).refs(&stack());
+    let fx = Fixture::new(&[st(3, "started:1")])
+        .urls(&[old(1), old(2), old(3)])
+        .refs(&stack());
     assert_eq!(picked(&fx), pick_json(&url(2), "1", false));
 }
 
 #[test]
 fn waiting_is_skipped_while_parent_is_open() {
-    let fx = Fixture::new(&[st(2, "waiting:1"), st(3, "done")]).urls(&[old(2), old(3)]).refs(&stack());
+    let fx = Fixture::new(&[st(2, "waiting:1"), st(3, "done")])
+        .urls(&[old(2), old(3)])
+        .refs(&stack());
     assert_eq!(picked(&fx), none_json());
 }
 
@@ -326,7 +370,10 @@ fn waiting_is_picked_once_parent_is_gone() {
 fn fork_head_is_no_parent() {
     let fx = Fixture::new(&[st(1, "done"), st(2, "waiting:1")])
         .urls(&[old(1), old(2)])
-        .refs(&[(url(1), "main", "main", true), (url(2), "main", "fix", false)]);
+        .refs(&[
+            (url(1), "main", "main", true),
+            (url(2), "main", "fix", false),
+        ]);
     assert_eq!(picked(&fx), pick_json(&url(2), "1", false));
 }
 
@@ -336,7 +383,12 @@ fn bad_target_fails_with_no_stdout() {
     fx_empty().write(&sb);
     for bad in ["version=v0.5.0", "https://gitlab.com/o/r/x", "a/b/c"] {
         let out = run(&sb, &[bad]);
-        assert_fails(&out, &format!("pr-pick-rs: bad target {bad:?}, use owner, owner/repo or a GitHub URL (E_BAD_TARGET)"));
+        assert_fails(
+            &out,
+            &format!(
+                "pr-pick-rs: bad target {bad:?}, use owner, owner/repo or a GitHub URL (E_BAD_TARGET)"
+            ),
+        );
     }
 }
 
@@ -346,7 +398,14 @@ fn gh_failure_fails_with_no_stdout() {
     fx_empty().write(&sb);
     let out = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
         .arg("o")
-        .env("PATH", format!("{}:{}", sb.dir.join("bin").display(), std::env::var("PATH").unwrap_or_default()))
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                sb.dir.join("bin").display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
         .env("STUB_FAIL", "1")
         .env("STUB_URLS", sb.dir.join("urls.json"))
         .env("STUB_REFS", sb.dir.join("refs.json"))
@@ -388,9 +447,19 @@ fn unusable_state_folder_fails_with_no_stdout() {
     fx_empty().write(&sb);
     fs::write(sb.dir.join("file"), "").unwrap();
     let state = sb.dir.join("file/state");
-    let out = run_with(&sb, &["o"], &[("REIN_PROJECT_CLEANUP_STATE", state.to_str().unwrap())]);
+    let out = run_with(
+        &sb,
+        &["o"],
+        &[("REIN_PROJECT_CLEANUP_STATE", state.to_str().unwrap())],
+    );
     let cause = fs::create_dir_all(&state).unwrap_err();
-    assert_fails(&out, &format!("pr-pick-rs: could not use {}, check its permissions and free disk space (E_IO): {cause}", state.display()));
+    assert_fails(
+        &out,
+        &format!(
+            "pr-pick-rs: could not use {}, fix the cause and run again (E_IO): {cause}",
+            state.display()
+        ),
+    );
 }
 
 #[test]
@@ -400,10 +469,13 @@ fn state_that_is_not_an_object_fails_with_no_stdout() {
     let path = sb.dir.join("state").join(format!("{}.json", today()));
     fs::write(&path, "[]").unwrap();
     let out = run(&sb, &["o"]);
-    assert_fails(&out, &format!(
-        "pr-pick-rs: {} is not a valid record of picks. Fix the file, or delete it (its recorded outcomes are lost) (E_STATE_NOT_OBJECT): expected a JSON object",
-        path.display()
-    ));
+    assert_fails(
+        &out,
+        &format!(
+            "pr-pick-rs: {} is not a valid record of picks. Fix the file, or delete it (the data in it is lost) (E_STATE_NOT_OBJECT): expected a JSON object",
+            path.display()
+        ),
+    );
 }
 
 #[test]
@@ -413,10 +485,13 @@ fn bad_ready_file_fails_with_its_own_line() {
     let path = sb.dir.join("state").join(format!("{}.ready.json", today()));
     fs::write(&path, "[]").unwrap();
     let out = run(&sb, &["o"]);
-    assert_fails(&out, &format!(
-        "pr-pick-rs: {} is not a valid ready cache. Fix the file, or delete it (its cached merge checks are lost, the picker checks again) (E_CACHE_NOT_OBJECT): expected a JSON object",
-        path.display()
-    ));
+    assert_fails(
+        &out,
+        &format!(
+            "pr-pick-rs: {} is not a valid ready cache. Fix the file, or delete it (the data in it is lost) (E_STATE_NOT_OBJECT): expected a JSON object",
+            path.display()
+        ),
+    );
 }
 
 #[test]
@@ -426,16 +501,21 @@ fn state_entry_that_is_not_a_string_fails_with_no_stdout() {
     let path = sb.dir.join("state").join(format!("{}.json", today()));
     fs::write(&path, format!(r#"{{"{}": 5}}"#, url(1))).unwrap();
     let out = run(&sb, &["o"]);
-    assert_fails(&out, &format!(
-        "pr-pick-rs: state of {} is not a string, fix or remove its entry in today's state file (E_STATE_NOT_STRING)",
-        url(1)
-    ));
+    assert_fails(
+        &out,
+        &format!(
+            "pr-pick-rs: state of {} is not a string, fix or remove its entry in today's state file (E_STATE_NOT_STRING)",
+            url(1)
+        ),
+    );
 }
 
 #[test]
 fn bad_pass_count_fails_with_no_stdout() {
     let sb = Sandbox::new();
-    Fixture::new(&[st(1, "reviewed:x")]).urls(&[old(1)]).write(&sb);
+    Fixture::new(&[st(1, "reviewed:x")])
+        .urls(&[old(1)])
+        .write(&sb);
     let out = run(&sb, &["o"]);
     assert_fails(
         &out,
@@ -448,7 +528,9 @@ fn bad_pass_count_fails_with_no_stdout() {
 
 #[test]
 fn no_target_is_a_usage_error() {
-    let out = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs")).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty(), "stdout was not empty");
     assert_eq!(
@@ -459,7 +541,11 @@ fn no_target_is_a_usage_error() {
 
 /// Run the picker on `o/r` from `cwd`, with each `(name, value)` set, or removed when the value is `None`.
 fn run_bare(sb: &Sandbox, cwd: &PathBuf, env: &[(&str, Option<&str>)]) -> Output {
-    let path = format!("{}:{}", sb.dir.join("bin").display(), std::env::var("PATH").unwrap_or_default());
+    let path = format!(
+        "{}:{}",
+        sb.dir.join("bin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"));
     cmd.arg("o/r")
         .current_dir(cwd)
@@ -484,10 +570,20 @@ fn missing_home_with_no_state_folder_fails_and_writes_nothing() {
         fx_empty().write(&sb);
         let cwd = sb.dir.join("cwd");
         fs::create_dir(&cwd).unwrap();
-        let env = [("HOME", home), ("REIN_PROJECT_CLEANUP_STATE", None), ("REIN_PR_STATE_SH", None)];
+        let env = [
+            ("HOME", home),
+            ("REIN_PROJECT_CLEANUP_STATE", None),
+            ("REIN_PR_STATE_SH", None),
+        ];
         let out = run_bare(&sb, &cwd, &env);
-        assert_fails(&out, "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PROJECT_CLEANUP_STATE (E_NO_HOME)");
-        assert!(fs::read_dir(&cwd).unwrap().next().is_none(), "cwd was written, HOME {home:?}");
+        assert_fails(
+            &out,
+            "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PROJECT_CLEANUP_STATE (E_NO_HOME)",
+        );
+        assert!(
+            fs::read_dir(&cwd).unwrap().next().is_none(),
+            "cwd was written, HOME {home:?}"
+        );
     }
 }
 
@@ -495,15 +591,30 @@ fn missing_home_with_no_state_folder_fails_and_writes_nothing() {
 fn missing_home_fails_only_when_a_state_check_needs_it() {
     for home in [None, Some("")] {
         let sb = Sandbox::new();
-        Fixture::new(&[st(1, "reviewed:1")]).urls(&[old(1)]).write(&sb);
+        Fixture::new(&[st(1, "reviewed:1")])
+            .urls(&[old(1)])
+            .write(&sb);
         let cwd = sb.dir.join("cwd");
         fs::create_dir(&cwd).unwrap();
         let state = sb.dir.join("state");
-        let env = [("HOME", home), ("REIN_PROJECT_CLEANUP_STATE", state.to_str()), ("REIN_PR_STATE_SH", None)];
+        let env = [
+            ("HOME", home),
+            ("REIN_PROJECT_CLEANUP_STATE", state.to_str()),
+            ("REIN_PR_STATE_SH", None),
+        ];
         let out = run_bare(&sb, &cwd, &env);
-        assert_fails(&out, "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PROJECT_CLEANUP_STATE (E_NO_HOME)");
-        assert!(!sb.dir.join("calls").exists(), "pr-state.sh ran, HOME {home:?}");
-        assert!(fs::read_dir(&cwd).unwrap().next().is_none(), "cwd was written, HOME {home:?}");
+        assert_fails(
+            &out,
+            "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PROJECT_CLEANUP_STATE (E_NO_HOME)",
+        );
+        assert!(
+            !sb.dir.join("calls").exists(),
+            "pr-state.sh ran, HOME {home:?}"
+        );
+        assert!(
+            fs::read_dir(&cwd).unwrap().next().is_none(),
+            "cwd was written, HOME {home:?}"
+        );
     }
 }
 
@@ -514,9 +625,17 @@ fn missing_home_is_fine_when_no_state_check_is_needed() {
     let cwd = sb.dir.join("cwd");
     fs::create_dir(&cwd).unwrap();
     let state = sb.dir.join("state");
-    let env = [("HOME", None), ("REIN_PROJECT_CLEANUP_STATE", state.to_str()), ("REIN_PR_STATE_SH", None)];
+    let env = [
+        ("HOME", None),
+        ("REIN_PROJECT_CLEANUP_STATE", state.to_str()),
+        ("REIN_PR_STATE_SH", None),
+    ];
     let out = run_bare(&sb, &cwd, &env);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]
@@ -535,13 +654,24 @@ fn failed_error_write_keeps_the_exit_code() {
 
 #[test]
 fn url_targets_become_owner_and_repo() {
-    for target in ["https://github.com/o/r", "https://github.com/o/r/", "https://github.com/o/r.git"] {
+    for target in [
+        "https://github.com/o/r",
+        "https://github.com/o/r/",
+        "https://github.com/o/r.git",
+    ] {
         let sb = Sandbox::new();
         fx_empty().write(&sb);
         let args = sb.dir.join("gh_args");
         let out = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
             .arg(target)
-            .env("PATH", format!("{}:{}", sb.dir.join("bin").display(), std::env::var("PATH").unwrap_or_default()))
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    sb.dir.join("bin").display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
             .env("GH_ARGS", &args)
             .env("STUB_URLS", sb.dir.join("urls.json"))
             .env("STUB_REFS", sb.dir.join("refs.json"))
@@ -550,7 +680,10 @@ fn url_targets_become_owner_and_repo() {
             .unwrap();
         assert!(out.status.success(), "target {target}");
         let gh_args = fs::read_to_string(&args).unwrap();
-        assert!(gh_args.contains("-R o/r "), "target {target}: gh got {gh_args}");
+        assert!(
+            gh_args.contains("-R o/r "),
+            "target {target}: gh got {gh_args}"
+        );
     }
 }
 
@@ -563,10 +696,16 @@ fn merge_ready_check_is_cached_by_update_time() {
     fx.write(&sb);
     let first = run(&sb, &["o"]);
     assert!(first.status.success());
-    let calls_after_first = fs::read_to_string(sb.dir.join("calls")).unwrap().lines().count();
+    let calls_after_first = fs::read_to_string(sb.dir.join("calls"))
+        .unwrap()
+        .lines()
+        .count();
     let second = run(&sb, &["o"]);
     assert!(second.status.success());
-    let calls_after_second = fs::read_to_string(sb.dir.join("calls")).unwrap().lines().count();
+    let calls_after_second = fs::read_to_string(sb.dir.join("calls"))
+        .unwrap()
+        .lines()
+        .count();
     assert_eq!(calls_after_first, 1);
     assert_eq!(calls_after_second, calls_after_first);
 }
@@ -578,7 +717,11 @@ fn many_candidates_take_a_fixed_number_of_gh_calls() {
     Fixture::new(&[]).urls(&urls).write(&sb);
     let args = sb.dir.join("gh_args");
     let out = run_with(&sb, &["o"], &[("GH_ARGS", args.to_str().unwrap())]);
-    assert!(out.status.success(), "picker failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "picker failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     // One search call for the candidates, one refs call for the repository.
     assert_eq!(fs::read_to_string(&args).unwrap().lines().count(), 2);
 }

@@ -42,27 +42,76 @@ struct RefRow {
 /// The open, non-draft pull requests of one target.
 pub fn list_candidates(target: &str) -> Result<Vec<Candidate>, Error> {
     let out = if target.contains('/') {
-        gh(&["pr", "list", "-R", target, "--state", "open", "--limit", "1000", "--json", "url,isDraft,updatedAt"], target)
+        gh(
+            &[
+                "pr",
+                "list",
+                "-R",
+                target,
+                "--state",
+                "open",
+                "--limit",
+                "1000",
+                "--json",
+                "url,isDraft,updatedAt",
+            ],
+            target,
+        )
     } else {
-        gh(&["search", "prs", "--owner", target, "--state", "open", "--draft=false", "--limit", "1000", "--json", "url,updatedAt"], target)
+        gh(
+            &[
+                "search",
+                "prs",
+                "--owner",
+                target,
+                "--state",
+                "open",
+                "--draft=false",
+                "--limit",
+                "1000",
+                "--json",
+                "url,updatedAt",
+            ],
+            target,
+        )
     }?;
-    let rows: Vec<CandidateRow> =
-        parse_rows(&out, target, "pull request list")?;
+    let rows: Vec<CandidateRow> = parse_rows(&out, target, "pull request list")?;
     Ok(rows
         .into_iter()
         .filter(|r| !r.is_draft)
-        .map(|r| Candidate { url: r.url, updated: r.updated_at })
+        .map(|r| Candidate {
+            url: r.url,
+            updated: r.updated_at,
+        })
         .collect())
 }
 
 /// The open pull requests of one repository, with their branches.
 pub fn list_refs(repo: &str) -> Result<Vec<Ref>, Error> {
-    let out = gh(&["pr", "list", "-R", repo, "--state", "open", "--limit", "1000", "--json", "url,baseRefName,headRefName,isCrossRepository"], repo)?;
-    let rows: Vec<RefRow> =
-        parse_rows(&out, repo, "pull request list")?;
+    let out = gh(
+        &[
+            "pr",
+            "list",
+            "-R",
+            repo,
+            "--state",
+            "open",
+            "--limit",
+            "1000",
+            "--json",
+            "url,baseRefName,headRefName,isCrossRepository",
+        ],
+        repo,
+    )?;
+    let rows: Vec<RefRow> = parse_rows(&out, repo, "pull request list")?;
     Ok(rows
         .into_iter()
-        .map(|r| Ref { url: r.url, base: r.base, head: r.head, cross: r.cross })
+        .map(|r| Ref {
+            url: r.url,
+            base: r.base,
+            head: r.head,
+            cross: r.cross,
+        })
         .collect())
 }
 
