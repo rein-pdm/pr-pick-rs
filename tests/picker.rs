@@ -15,20 +15,30 @@ const P: &str = "https://github.com/o/r/pull";
 const OLD: &str = "2000-01-01T00:00:00Z";
 
 /// A stub gh: prints the rows of $STUB_URLS or $STUB_REFS, fails when $STUB_FAIL
-/// is set (or, for the refs call only, when $STUB_FAIL_REFS is set), and records
-/// its arguments in $GH_ARGS.
+/// is set (for the refs call only, $STUB_FAIL_REFS), fails with an stderr line for the
+/// repository $STUB_FAIL_REPO, and records its arguments in $GH_ARGS. It logs its start
+/// and end in $GH_EVENTS when set.
 const GH_STUB: &str = r#"#!/bin/sh
 [ -z "${GH_ARGS:-}" ] || echo "$*" >> "$GH_ARGS"
+[ -z "${GH_EVENTS:-}" ] || { echo "start gh" >> "$GH_EVENTS"; sleep 0.05; echo "end gh" >> "$GH_EVENTS"; }
 [ -z "${STUB_FAIL:-}" ] || exit 1
+[ -z "${STUB_FAIL_REPO:-}" ] || case "$*" in *"-R $STUB_FAIL_REPO "*) echo "gh: no access to $STUB_FAIL_REPO" >&2; exit 1;; esac
 case "$*" in
   *baseRefName*) [ -z "${STUB_FAIL_REFS:-}" ] || exit 1; cat "$STUB_REFS";;
   *) cat "$STUB_URLS";;
 esac
 "#;
 
-/// A stub pr-state.sh: task "merge" for each url listed in $READY_FILE.
+/// A stub pr-state.sh: task "merge" for each url listed in $READY_FILE, and
+/// failure for each url listed in $FAILED_FILE. It logs its start and end in $EVENTS_FILE.
 const PR_STATE_STUB: &str = r#"#!/bin/sh
 echo "$1" >> "$CALLS_FILE"
+echo "start $1" >> "$EVENTS_FILE"
+sleep 0.05
+echo "end $1" >> "$EVENTS_FILE"
+if grep -qxF "$1" "$FAILED_FILE"; then
+  exit 1
+fi
 if grep -qxF "$1" "$READY_FILE"; then
   echo '{"task":"merge","review":"agent approved"}'
 else
@@ -72,6 +82,8 @@ struct Fixture {
     urls: Vec<(String, String)>,
     ready: Vec<String>,
     refs: Vec<(String, String, String, bool)>,
+    cache: Vec<(String, String, String)>,
+    failed: Vec<String>,
 }
 
 impl Fixture {
@@ -83,7 +95,22 @@ impl Fixture {
             urls: vec![],
             ready: vec![],
             refs: vec![],
+            cache: vec![],
+            failed: vec![],
         }
+    }
+    /// Ready-cache entries: the url, the update time it was checked at, and its task.
+    fn cache(mut self, entries: &[(String, &str, &str)]) -> Self {
+        self.cache = entries
+            .iter()
+            .map(|(u, t, k)| (u.clone(), t.to_string(), k.to_string()))
+            .collect();
+        self
+    }
+    /// Pull requests whose state check fails.
+    fn failed(mut self, urls: &[String]) -> Self {
+        self.failed = urls.to_vec();
+        self
     }
     fn at(mut self, at: &[(String, &str)]) -> Self {
         self.at = obj(at);
@@ -134,6 +161,23 @@ impl Fixture {
                 .collect::<String>(),
         )
         .unwrap();
+        fs::write(
+            sb.dir.join("failed"),
+            self.failed
+                .iter()
+                .map(|u| format!("{u}\n"))
+                .collect::<String>(),
+        )
+        .unwrap();
+        let cache: Map<String, Value> = self
+            .cache
+            .iter()
+            .map(|(u, t, k)| (u.clone(), json!({"t": t, "task": k})))
+            .collect();
+        write_json(
+            &state.join(format!("{day}.ready.json")),
+            &Value::Object(cache),
+        );
     }
 }
 
@@ -175,7 +219,9 @@ fn run_with(sb: &Sandbox, targets: &[&str], extra: &[(&str, &str)]) -> Output {
         .env("STUB_URLS", sb.dir.join("urls.json"))
         .env("STUB_REFS", sb.dir.join("refs.json"))
         .env("READY_FILE", sb.dir.join("ready"))
+        .env("FAILED_FILE", sb.dir.join("failed"))
         .env("CALLS_FILE", sb.dir.join("calls"))
+        .env("EVENTS_FILE", sb.dir.join("events"))
         .envs(extra.iter().copied())
         .output()
         .unwrap()
@@ -200,6 +246,18 @@ fn gh_parse_line(target: &str) -> String {
     format!(
         "pr-pick-rs: gh output for {target} is not the expected pull request list JSON, update gh and run again (E_GH_PARSE): line 1 column 2"
     )
+}
+
+fn read_lines(path: &PathBuf) -> Vec<String> {
+    fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+fn read_json(path: &PathBuf) -> Value {
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
 /// Write the fixture, pick for owner `o`, and return the pick.
@@ -588,7 +646,7 @@ fn missing_home_with_no_state_folder_fails_and_writes_nothing() {
 }
 
 #[test]
-fn missing_home_fails_only_when_a_state_check_needs_it() {
+fn missing_home_skips_the_state_check_and_names_the_variable() {
     for home in [None, Some("")] {
         let sb = Sandbox::new();
         Fixture::new(&[st(1, "reviewed:1")])
@@ -603,10 +661,14 @@ fn missing_home_fails_only_when_a_state_check_needs_it() {
             ("REIN_PR_STATE_SH", None),
         ];
         let out = run_bare(&sb, &cwd, &env);
-        assert_fails(
-            &out,
-            "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PROJECT_CLEANUP_STATE (E_NO_HOME)",
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "stderr: {err}");
+        assert_eq!(
+            err,
+            "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PR_STATE_SH, the merge-ready checks were skipped (E_NO_PR_STATE_HOME)\n"
         );
+        let pick: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(pick, pick_json(&url(1), "2", false));
         assert!(
             !sb.dir.join("calls").exists(),
             "pr-state.sh ran, HOME {home:?}"
@@ -724,6 +786,153 @@ fn many_candidates_take_a_fixed_number_of_gh_calls() {
     );
     // One search call for the candidates, one refs call for the repository.
     assert_eq!(fs::read_to_string(&args).unwrap().lines().count(), 2);
+}
+
+#[test]
+fn many_checks_run_eight_at_a_time_with_the_same_result() {
+    const UPDATED: &str = "2026-01-02T00:00:00Z";
+    // 1-40: stale, ready. 41-80: stale, not ready. 81-100: stale, check fails.
+    // 81-90 also have a stale "merge" entry, which must not count. 101-120: fresh cache.
+    // 81-90 are listed twice, as overlapping targets list them.
+    let state: Vec<(String, &str)> = (1..=120).map(|n| st(n, "reviewed:1")).collect();
+    let urls: Vec<(String, &str)> = (81..=90)
+        .chain(1..=120)
+        .map(|n| (url(n), UPDATED))
+        .collect();
+    let stale_cache: Vec<(String, &str, &str)> =
+        (81..=90).map(|n| (url(n), OLD, "merge")).collect();
+    let fresh_cache: Vec<(String, &str, &str)> = (101..=120)
+        .map(|n| (url(n), UPDATED, if n <= 110 { "merge" } else { "review" }))
+        .collect();
+    let fx = Fixture::new(&state)
+        .urls(&urls)
+        .ready(&(1..=40).map(url).collect::<Vec<_>>())
+        .failed(&(81..=100).map(url).collect::<Vec<_>>())
+        .cache(&[stale_cache, fresh_cache].concat());
+
+    let sb = Sandbox::new();
+    fx.write(&sb);
+    let out = run(&sb, &["o"]);
+    assert!(
+        out.status.success(),
+        "picker failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let pick: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(pick, pick_json(&url(1), "2", false));
+
+    // One check per stale URL, and none for the fresh cache.
+    let mut calls = read_lines(&sb.dir.join("calls"));
+    calls.sort();
+    let mut stale: Vec<String> = (1..=100).map(url).collect();
+    stale.sort();
+    assert_eq!(calls, stale);
+
+    // Checks overlap, and never more than 8 run at once.
+    let peak = peak(&sb.dir.join("events"));
+    assert!(peak > 1, "checks did not overlap");
+    assert!(peak <= 8, "{peak} checks ran at once");
+
+    // The cache holds the checked results, and the untouched entries.
+    let mut expected = Map::new();
+    for n in 1..=40 {
+        expected.insert(url(n), json!({"t": UPDATED, "task": "merge"}));
+    }
+    for n in 41..=80 {
+        expected.insert(url(n), json!({"t": UPDATED, "task": "review"}));
+    }
+    for n in 81..=90 {
+        expected.insert(url(n), json!({"t": OLD, "task": "merge"}));
+    }
+    for n in 101..=120 {
+        let task = if n <= 110 { "merge" } else { "review" };
+        expected.insert(url(n), json!({"t": UPDATED, "task": task}));
+    }
+    let cache = sb.dir.join("state").join(format!("{}.ready.json", today()));
+    assert_eq!(read_json(&cache), Value::Object(expected));
+}
+
+/// The most stub calls that ran at once, from their start and end lines.
+fn peak(events: &PathBuf) -> usize {
+    let (mut now, mut peak) = (0, 0);
+    for line in read_lines(events) {
+        match line.split_once(' ') {
+            Some(("start", _)) => now += 1,
+            Some(("end", _)) => now -= 1,
+            _ => {}
+        }
+        peak = peak.max(now);
+    }
+    peak
+}
+
+#[test]
+fn target_lists_run_eight_at_a_time() {
+    let sb = Sandbox::new();
+    Fixture::new(&[]).write(&sb);
+    let out = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
+        .args((1..=10).map(|i| format!("o/r{i}")))
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                sb.dir.join("bin").display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
+        .env("GH_EVENTS", sb.dir.join("events"))
+        .env("STUB_URLS", sb.dir.join("urls.json"))
+        .env("REIN_PROJECT_CLEANUP_STATE", sb.dir.join("state"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "picker failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let peak = peak(&sb.dir.join("events"));
+    assert!(peak > 1, "target lists did not overlap");
+    assert!(peak <= 8, "{peak} target lists ran at once");
+}
+
+#[test]
+fn failed_repository_reports_its_error_and_starts_no_later_chunk() {
+    // Ten repositories: the sorted order puts o/r3 in the first chunk of eight, and o/r8 and o/r9 in the second.
+    let urls: Vec<(String, &str)> = (1..=10)
+        .map(|i| (format!("https://github.com/o/r{i}/pull/1"), OLD))
+        .collect();
+    let sb = Sandbox::new();
+    Fixture::new(&[]).urls(&urls).write(&sb);
+    let out = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
+        .arg("o")
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                sb.dir.join("bin").display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
+        .env("STUB_FAIL_REPO", "o/r3")
+        .env("GH_ARGS", sb.dir.join("gh_args"))
+        .env("STUB_URLS", sb.dir.join("urls.json"))
+        .env("STUB_REFS", sb.dir.join("refs.json"))
+        .env("REIN_PROJECT_CLEANUP_STATE", sb.dir.join("state"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("gh: no access to o/r3"), "stderr: {err}");
+    assert!(
+        err.contains("pr-pick-rs: gh failed for o/r3,"),
+        "stderr: {err}"
+    );
+    let gh_args = fs::read_to_string(sb.dir.join("gh_args")).unwrap();
+    assert!(
+        !gh_args.contains("-R o/r8 ") && !gh_args.contains("-R o/r9 "),
+        "a later chunk ran: {gh_args}"
+    );
 }
 
 fn fx_empty() -> Fixture {

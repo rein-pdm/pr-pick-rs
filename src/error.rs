@@ -5,6 +5,10 @@ use std::path::Path;
 /// The shared failures, plus the ones that only the picker has.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(
+        "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PR_STATE_SH, the merge-ready checks were skipped (E_NO_PR_STATE_HOME)"
+    )]
+    NoPrStateHome,
     #[error("pr-pick-rs: {0}")]
     Shared(Shared),
     #[error("pr-pick-rs: could not encode the state as JSON, report this bug (E_JSON): {source}")]
@@ -35,6 +39,7 @@ impl Error {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn code(&self) -> &'static str {
         match self {
+            Error::NoPrStateHome => "E_NO_PR_STATE_HOME",
             Error::Shared(error) => error.code(),
             Error::Json { .. } => "E_JSON",
             Error::NotString { .. } => "E_STATE_NOT_STRING",
@@ -115,6 +120,11 @@ mod tests {
                 Error::BadPass { url: "/u".into(), entry: "reviewed:x".into() },
                 "E_BAD_PASS",
                 "pr-pick-rs: bad pass count in the state of /u, fix or remove its entry in today's state file (E_BAD_PASS): reviewed:x".to_string(),
+            ),
+            (
+                Error::NoPrStateHome,
+                "E_NO_PR_STATE_HOME",
+                "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PR_STATE_SH, the merge-ready checks were skipped (E_NO_PR_STATE_HOME)".to_string(),
             ),
         ];
         for (err, code, line) in cases {
