@@ -17,7 +17,9 @@ pub enum Error {
     WriteOutput { source: std::io::Error },
     #[error("pr-pick-rs: {0}")]
     Shared(Shared),
-    #[error("pr-pick-rs: could not encode the state as JSON, report this bug (E_JSON): {source}")]
+    #[error(
+        "pr-pick-rs: could not encode JSON, report this bug at https://github.com/rein-pdm/pr-pick-rs/issues (E_JSON): {source}"
+    )]
     Json { source: serde_json::Error },
     #[error(
         "pr-pick-rs: state of {url} in {} is not a string, fix or remove its entry in that file (E_STATE_NOT_STRING)",
@@ -109,7 +111,7 @@ mod tests {
             (
                 Error::Json { source: parse() },
                 "E_JSON",
-                format!("pr-pick-rs: could not encode the state as JSON, report this bug (E_JSON): {}", parse()),
+                format!("pr-pick-rs: could not encode JSON, report this bug at https://github.com/rein-pdm/pr-pick-rs/issues (E_JSON): {}", parse()),
             ),
             (
                 Shared::GhSpawn { target: "o".into(), cause: io::Error::other("missing") }.into(),

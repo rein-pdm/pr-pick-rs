@@ -1020,18 +1020,37 @@ fn unusable_pr_state_output_is_reported() {
 }
 
 #[test]
-fn unreadable_run_file_fails_the_run() {
+fn run_folder_fails_the_run() {
     let sb = Sandbox::new();
     Fixture::new(&[]).write(&sb);
-    // A folder where the run file should be: it exists, but it is not readable as text.
-    fs::create_dir(sb.dir.join("state/run")).unwrap();
+    // A folder where the run file should be: the getter rejects it before any read.
+    let run_file = sb.dir.join("state/run");
+    fs::create_dir(&run_file).unwrap();
     let out = run(&sb, &["o"]);
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "stderr: {err}");
-    assert!(
-        err.contains("state/run") && err.contains("E_IO"),
-        "stderr: {err}"
+    assert_fails(
+        &out,
+        &format!(
+            "pr-pick-rs: {} is not a regular file, move it or delete it (E_NOT_FILE)",
+            run_file.display()
+        ),
     );
+}
+
+#[test]
+fn run_file_day_outside_state_folder_fails_and_writes_nothing() {
+    let sb = Sandbox::new();
+    Fixture::new(&[]).write(&sb);
+    let run_file = sb.dir.join("state/run");
+    fs::write(&run_file, "../x\n").unwrap();
+    let out = run(&sb, &["o"]);
+    assert_fails(
+        &out,
+        &format!(
+            "pr-pick-rs: {} does not hold a YYYY-MM-DD day, fix the file or delete it (E_RUN_FILE_DAY)",
+            run_file.display()
+        ),
+    );
+    assert!(!sb.dir.join("x.json").exists());
 }
 
 #[test]

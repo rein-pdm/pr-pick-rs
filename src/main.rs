@@ -4,7 +4,6 @@ mod error;
 mod github;
 mod pick;
 mod state;
-mod target;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -60,7 +59,7 @@ fn run(args: &[String]) -> Result<Output, error::Error> {
     }
     let targets = args
         .iter()
-        .map(|a| target::normalize(a))
+        .map(|a| cleanup_next_issue_getter::target::normalize(a))
         .collect::<Result<Vec<_>, _>>()?;
     let files = state::open()?;
 
