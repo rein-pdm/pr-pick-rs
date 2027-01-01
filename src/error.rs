@@ -1,6 +1,6 @@
 //! Every failure of a run. `code()` is stable; `Display` is the one stderr line.
 pub use cleanup_next_issue_getter::error::Error as Shared;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The shared failures, plus the ones that only the picker has.
 #[derive(Debug, thiserror::Error)]
@@ -20,13 +20,20 @@ pub enum Error {
     #[error("pr-pick-rs: could not encode the state as JSON, report this bug (E_JSON): {source}")]
     Json { source: serde_json::Error },
     #[error(
-        "pr-pick-rs: state of {url} is not a string, fix or remove its entry in today's state file (E_STATE_NOT_STRING)"
+        "pr-pick-rs: state of {url} in {} is not a string, fix or remove its entry in that file (E_STATE_NOT_STRING)",
+        .file.display()
     )]
-    NotString { url: String },
+    NotString { url: String, file: PathBuf },
     #[error(
-        "pr-pick-rs: bad pass count in the state of {url}, fix or remove its entry in today's state file (E_BAD_PASS): {entry}"
+        "pr-pick-rs: bad pass count in the state of {url} in {}, fix or remove its entry in that file (E_BAD_PASS): {entry}: {source}",
+        .file.display()
     )]
-    BadPass { url: String, entry: String },
+    BadPass {
+        url: String,
+        file: PathBuf,
+        entry: String,
+        source: std::num::ParseIntError,
+    },
 }
 
 // Not `#[from]`: that makes the getter's error, which names the getter, the `source()`.
@@ -77,7 +84,7 @@ mod tests {
             (
                 Shared::BadTarget { target: "x".into() }.into(),
                 "E_BAD_TARGET",
-                "pr-pick-rs: bad target \"x\", use owner, owner/repo or a GitHub URL (E_BAD_TARGET)".to_string(),
+                "pr-pick-rs: target \"x\" is not an owner, owner/repo or GitHub URL, pass one of these forms (E_BAD_TARGET)".to_string(),
             ),
             (
                 Error::io("/p".as_ref(), io::Error::other("denied")),
@@ -115,19 +122,19 @@ mod tests {
                 format!("pr-pick-rs: gh failed for o, see the gh message above (E_GH): {}", std::process::ExitStatus::default()),
             ),
             (
-                Shared::GhParse { target: "o/r".into(), what: "pull request list", line: 1, column: 1 }.into(),
+                Shared::GhParse { target: "o/r".into(), what: "pull request list", kind: "invalid JSON syntax", line: 1, column: 1 }.into(),
                 "E_GH_PARSE",
-                "pr-pick-rs: gh output for o/r is not the expected pull request list JSON, update gh and run again (E_GH_PARSE): line 1 column 1".to_string(),
+                "pr-pick-rs: gh output for o/r is not the expected pull request list JSON, update gh and run again (E_GH_PARSE): invalid JSON syntax at line 1 column 1".to_string(),
             ),
             (
-                Error::NotString { url: "/u".into() },
+                Error::NotString { url: "/u".into(), file: "/s".into() },
                 "E_STATE_NOT_STRING",
-                "pr-pick-rs: state of /u is not a string, fix or remove its entry in today's state file (E_STATE_NOT_STRING)".to_string(),
+                "pr-pick-rs: state of /u in /s is not a string, fix or remove its entry in that file (E_STATE_NOT_STRING)".to_string(),
             ),
             (
-                Error::BadPass { url: "/u".into(), entry: "reviewed:x".into() },
+                Error::BadPass { url: "/u".into(), file: "/s".into(), entry: "reviewed:x".into(), source: "x".parse::<u64>().unwrap_err() },
                 "E_BAD_PASS",
-                "pr-pick-rs: bad pass count in the state of /u, fix or remove its entry in today's state file (E_BAD_PASS): reviewed:x".to_string(),
+                "pr-pick-rs: bad pass count in the state of /u in /s, fix or remove its entry in that file (E_BAD_PASS): reviewed:x: invalid digit found in string".to_string(),
             ),
             (
                 Error::WriteOutput { source: io::Error::other("closed") },

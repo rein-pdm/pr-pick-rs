@@ -3,6 +3,7 @@ use crate::github::{Candidate, Ref};
 use crate::state::Json;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 /// The pick: the pull request, its pass number, and whether it is a retry.
 #[derive(Debug, PartialEq)]
@@ -70,6 +71,7 @@ struct Ranked {
 pub fn next(
     candidates: &[Candidate],
     state: &Json,
+    file: &Path,
     at: &Json,
     ready: &HashSet<String>,
     refs: &[Ref],
@@ -93,13 +95,16 @@ pub fn next(
             }
             Some(v) => v.as_str().ok_or_else(|| Error::NotString {
                 url: url.to_string(),
+                file: file.to_path_buf(),
             })?,
         };
 
         if let Some(n) = entry.strip_prefix("reviewed:") {
-            let n: u64 = n.parse().map_err(|_| Error::BadPass {
+            let n: u64 = n.parse().map_err(|source| Error::BadPass {
                 url: url.to_string(),
+                file: file.to_path_buf(),
                 entry: entry.to_string(),
+                source,
             })?;
             let rank = if ready.contains(url) {
                 -1
@@ -168,9 +173,16 @@ mod tests {
             cand("https://github.com/o/r/pull/2", "t1"),
         ];
         let state = map(json!({"https://github.com/o/r/pull/1": "started:1"}));
-        let pick = next(&cands, &state, &Json::new(), &HashSet::new(), &[])
-            .unwrap()
-            .unwrap();
+        let pick = next(
+            &cands,
+            &state,
+            Path::new("/s"),
+            &Json::new(),
+            &HashSet::new(),
+            &[],
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(
             pick,
             Pick {
@@ -201,9 +213,16 @@ mod tests {
             cand("https://github.com/o/r/pull/2", "t1"),
             cand("https://github.com/o/r/pull/1", "t1"),
         ];
-        let pick = next(&cands, &Json::new(), &Json::new(), &HashSet::new(), &refs)
-            .unwrap()
-            .unwrap();
+        let pick = next(
+            &cands,
+            &Json::new(),
+            Path::new("/s"),
+            &Json::new(),
+            &HashSet::new(),
+            &refs,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(pick.pr, "https://github.com/o/r/pull/1");
     }
 
@@ -221,7 +240,9 @@ mod tests {
         let at = map(
             json!({"https://github.com/o/r/pull/1": "t9", "https://github.com/o/r/pull/2": "t9"}),
         );
-        let pick = next(&cands, &state, &at, &ready, &[]).unwrap().unwrap();
+        let pick = next(&cands, &state, Path::new("/s"), &at, &ready, &[])
+            .unwrap()
+            .unwrap();
         assert_eq!(
             pick,
             Pick {

@@ -35,7 +35,8 @@ fn main() -> ExitCode {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     match run(&args).and_then(|out| {
-        let text = serde_json::to_string_pretty(&out).expect("output serializes");
+        let text =
+            serde_json::to_string_pretty(&out).map_err(|source| error::Error::Json { source })?;
         // `println!` panics on a closed stdout.
         writeln!(io::stdout(), "{text}").map_err(|source| error::Error::WriteOutput { source })
     }) {
@@ -128,7 +129,7 @@ fn run(args: &[String]) -> Result<Output, error::Error> {
 
     let at_map = state::read(&files.at, "record of seen update times")?;
     Ok(
-        match pick::next(&lines, &state_map, &at_map, &ready, &refs)? {
+        match pick::next(&lines, &state_map, &files.state, &at_map, &ready, &refs)? {
             Some(p) => Output {
                 pr: p.pr,
                 pass: p.pass,
