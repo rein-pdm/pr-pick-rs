@@ -1,5 +1,6 @@
 //! Print the next open pull request to handle for rein pr-pick.
 
+mod error;
 mod github;
 mod pick;
 mod state;
@@ -29,36 +30,51 @@ struct Output {
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    if args.is_empty() {
-        let _ = writeln!(io::stderr(), "usage: pr-pick-rs <owner|owner/repo>...");
-        return ExitCode::from(2);
-    }
     match run(&args) {
         Ok(out) => {
-            println!("{}", serde_json::to_string_pretty(&out).expect("output serializes"));
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&out).expect("output serializes")
+            );
             ExitCode::SUCCESS
         }
-        Err(msg) => {
-            let _ = writeln!(io::stderr(), "{msg}");
-            ExitCode::from(1)
+        Err(err) => {
+            let _ = writeln!(io::stderr(), "{err}");
+            ExitCode::from(
+                if matches!(err, error::Error::Shared(error::Shared::Usage)) {
+                    2
+                } else {
+                    1
+                },
+            )
         }
     }
 }
 
-fn run(args: &[String]) -> Result<Output, String> {
-    let targets = args.iter().map(|a| target::normalize(a)).collect::<Result<Vec<_>, _>>()?;
+fn run(args: &[String]) -> Result<Output, error::Error> {
+    if args.is_empty() {
+        return Err(error::Shared::Usage.into());
+    }
+    let targets = args
+        .iter()
+        .map(|a| target::normalize(a))
+        .collect::<Result<Vec<_>, _>>()?;
     let files = state::open()?;
 
     let lines = list_all(&targets, github::list_candidates)?;
     let repos: Vec<String> = github::repos_of(&lines).into_iter().collect();
     let refs = list_all(&repos, github::list_refs)?;
 
-    let state_map = state::read(&files.state)?;
-    let mut ready_map = state::read(&files.ready)?;
-    let pr_state = pr_state_script();
+    let state_map = state::read(&files.state, "record of picks")?;
+    let mut ready_map = state::read(&files.ready, "ready cache")?;
     let reviewed: Vec<&github::Candidate> = lines
         .iter()
-        .filter(|c| state_map.get(&c.url).and_then(Value::as_str).is_some_and(|s| s.starts_with("reviewed:")))
+        .filter(|c| {
+            state_map
+                .get(&c.url)
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.starts_with("reviewed:"))
+        })
         .collect();
 
     // One check per URL, even when two targets list it.
@@ -72,17 +88,33 @@ fn run(args: &[String]) -> Result<Output, String> {
     // Failed checks go last, so they never hold back a pull request that was not tried.
     stale.sort_by_key(|c| tries(&ready_map, c));
     stale.truncate(LIMIT);
-    run_chunks(&stale, |c| pr_task(&pr_state, &c.url), |chunk, tasks| {
-        for (c, task) in chunk.iter().zip(tasks) {
-            // A failed or empty check records the try; it never counts as merge-ready or stops the picker.
-            let entry = match task.filter(|t| !t.is_empty()) {
-                Some(task) => serde_json::json!({"t": c.updated, "task": task}),
-                None => serde_json::json!({"t": c.updated, "tries": tries(&ready_map, c) + 1}),
-            };
-            ready_map.insert(c.url.clone(), entry);
+    if !stale.is_empty() {
+        match pr_state_script() {
+            Some(script) => {
+                run_chunks(
+                    &stale,
+                    |c| pr_task(&script, &c.url),
+                    |chunk, tasks| {
+                        for (c, task) in chunk.iter().zip(tasks) {
+                            // A failed or empty check records the try; it never counts as merge-ready or stops the picker.
+                            let entry = match task.filter(|t| !t.is_empty()) {
+                                Some(task) => serde_json::json!({"t": c.updated, "task": task}),
+                                None => {
+                                    serde_json::json!({"t": c.updated, "tries": tries(&ready_map, c) + 1})
+                                }
+                            };
+                            ready_map.insert(c.url.clone(), entry);
+                        }
+                        state::write(&files.ready, &ready_map)
+                    },
+                )?;
+            }
+            // No script to run: skip the checks. No check ran, so no try is recorded.
+            None => {
+                let _ = writeln!(io::stderr(), "{}", error::Error::NoPrStateHome);
+            }
         }
-        state::write(&files.ready, &ready_map)
-    })?;
+    }
 
     let mut ready = HashSet::new();
     for c in &reviewed {
@@ -91,23 +123,38 @@ fn run(args: &[String]) -> Result<Output, String> {
         }
     }
 
-    let at_map = state::read(&files.at)?;
-    Ok(match pick::next(&lines, &state_map, &at_map, &ready, &refs)? {
-        Some(p) => Output { pr: p.pr, pass: p.pass, retry: p.retry, none: false },
-        None => Output { pr: "-".into(), pass: "0".into(), retry: false, none: true },
-    })
+    let at_map = state::read(&files.at, "record of seen update times")?;
+    Ok(
+        match pick::next(&lines, &state_map, &at_map, &ready, &refs)? {
+            Some(p) => Output {
+                pr: p.pr,
+                pass: p.pass,
+                retry: p.retry,
+                none: false,
+            },
+            None => Output {
+                pr: "-".into(),
+                pass: "0".into(),
+                retry: false,
+                none: true,
+            },
+        },
+    )
 }
 
 /// The pr-handling `pr-state.sh` script that reports a pull request's task.
-fn pr_state_script() -> PathBuf {
-    env::var("REIN_PR_STATE_SH")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let dir = state::home().join(".config/rein/programs/npm/node_modules/pr-handling");
-            fs::canonicalize(&dir).unwrap_or(dir).join("scripts/pr-state.sh")
-        })
+fn pr_state_script() -> Option<PathBuf> {
+    if let Some(script) = env::var("REIN_PR_STATE_SH").ok().filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(script));
+    }
+    let dir = cleanup_next_issue_getter::state::home()
+        .ok()?
+        .join(".config/rein/programs/npm/node_modules/pr-handling");
+    Some(
+        fs::canonicalize(&dir)
+            .unwrap_or(dir)
+            .join("scripts/pr-state.sh"),
+    )
 }
 
 /// Run `work` on each item, `LIMIT` at a time. `done` gets each chunk's results in input order; its error stops the run.
@@ -119,27 +166,36 @@ fn run_chunks<T: Sync, R: Send, E>(
     let work = &work;
     for chunk in items.chunks(LIMIT) {
         let results = thread::scope(|s| {
-            let handles: Vec<_> = chunk.iter().map(|item| s.spawn(move || work(item))).collect();
-            handles.into_iter().map(|h| h.join().expect("worker thread panicked")).collect::<Vec<R>>()
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|item| s.spawn(move || work(item)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("worker thread panicked"))
+                .collect::<Vec<R>>()
         });
         done(chunk, results)?;
     }
     Ok(())
 }
 
-/// Run one `gh` list per name, in parallel. Rows and `gh` stderr keep the order of the names.
+/// Run one `gh` list per name, in parallel. Rows keep the order of the names.
 fn list_all<T: Send>(
     names: &[String],
-    list: impl Fn(&str) -> (Vec<u8>, Result<Vec<T>, String>) + Sync,
-) -> Result<Vec<T>, String> {
+    list: impl Fn(&str) -> Result<Vec<T>, error::Error> + Sync,
+) -> Result<Vec<T>, error::Error> {
     let mut all = Vec::new();
-    run_chunks(names, |name| list(name), |_, results| -> Result<(), String> {
-        for (stderr, rows) in results {
-            eprint!("{}", String::from_utf8_lossy(&stderr));
-            all.extend(rows?);
-        }
-        Ok(())
-    })?;
+    run_chunks(
+        names,
+        |name| list(name),
+        |_, results| -> Result<(), error::Error> {
+            for rows in results {
+                all.extend(rows?);
+            }
+            Ok(())
+        },
+    )?;
     Ok(all)
 }
 
@@ -156,12 +212,21 @@ fn fresh_task(ready_map: &state::Json, c: &github::Candidate) -> Option<String> 
 
 /// How many checks of this pull request failed since its last good one.
 fn tries(ready_map: &state::Json, c: &github::Candidate) -> u64 {
-    ready_map.get(&c.url).and_then(|e| e.get("tries")).and_then(Value::as_u64).unwrap_or(0)
+    ready_map
+        .get(&c.url)
+        .and_then(|e| e.get("tries"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
 }
 
 /// Run `pr-state.sh` for one pull request and return its `task`, or `None` on failure.
 fn pr_task(script: &Path, url: &str) -> Option<String> {
-    let out = Command::new("bash").arg(script).arg(url).stderr(Stdio::null()).output().ok()?;
+    let out = Command::new("bash")
+        .arg(script)
+        .arg(url)
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -169,7 +234,9 @@ fn pr_task(script: &Path, url: &str) -> Option<String> {
     if text.trim().is_empty() {
         return Some(String::new());
     }
-    let Ok(parsed) = serde_json::from_str::<Value>(&text) else { return Some(String::new()) };
+    let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
+        return Some(String::new());
+    };
     Some(match parsed.get("task") {
         Some(Value::String(s)) => s.clone(),
         Some(v) => v.to_string(),

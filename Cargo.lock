@@ -3,6 +3,15 @@
 version = 4
 
 [[package]]
+name = "cleanup-next-issue-getter"
+version = "0.1.0"
+source = "git+https://github.com/rein-pdm/cleanup-next-issue-getter?rev=a564f7843b008875185c1da8f6c03547472ba7a8#a564f7843b008875185c1da8f6c03547472ba7a8"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -18,8 +27,10 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 name = "pr-pick-rs"
 version = "0.1.0"
 dependencies = [
+ "cleanup-next-issue-getter",
  "serde",
  "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -91,6 +102,27 @@ checksum = "eb102dd243519ded5f695c9d8e4dcf10756668fc35e65f6ed224d41b6f616c01"
 dependencies = [
  "proc-macro2",
  "quote",
+ "unicode-ident",
+]
+
+[[package]]
+name = "thiserror"
+version = "2.0.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dc5c747d4823c24c0773989248e657999da4f3e6eba09d54d797c5f3f74dced"
+dependencies = [
+ "thiserror-impl",
+]
+
+[[package]]
+name = "thiserror-impl"
+version = "2.0.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "285a655135c72c8fd80c76908cedb9aeff76faef0b3dc113efee16578a50aa0d"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
  "unicode-ident",
 ]
 
