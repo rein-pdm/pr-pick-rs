@@ -15,6 +15,14 @@ pub enum Error {
     PrState { url: String, detail: String },
     #[error("pr-pick-rs: cannot write the result to stdout (E_WRITE_OUTPUT): {source}")]
     WriteOutput { source: std::io::Error },
+    #[error(
+        "pr-pick-rs: could not start a thread, free system resources and run again (E_THREAD_SPAWN): {source}"
+    )]
+    ThreadSpawn { source: std::io::Error },
+    #[error(
+        "pr-pick-rs: a worker thread panicked, report this bug at https://github.com/rein-pdm/pr-pick-rs/issues (E_WORKER_PANIC): {detail}"
+    )]
+    WorkerPanic { detail: String },
     #[error("pr-pick-rs: {0}")]
     Shared(Shared),
     #[error(
@@ -57,6 +65,8 @@ impl Error {
             Error::NoPrStateHome => "E_NO_PR_STATE_HOME",
             Error::PrState { .. } => "E_PR_STATE",
             Error::WriteOutput { .. } => "E_WRITE_OUTPUT",
+            Error::ThreadSpawn { .. } => "E_THREAD_SPAWN",
+            Error::WorkerPanic { .. } => "E_WORKER_PANIC",
             Error::Shared(error) => error.code(),
             Error::Json { .. } => "E_JSON",
             Error::NotString { .. } => "E_STATE_NOT_STRING",
@@ -149,11 +159,23 @@ mod tests {
                 "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PR_STATE_SH, the merge-ready checks were skipped (E_NO_PR_STATE_HOME)".to_string(),
             ),
         ];
-        for (err, code, line) in cases.into_iter().chain([(
-            Error::PrState { url: "/u".into(), detail: "d".into() },
-            "E_PR_STATE",
-            "pr-pick-rs: pr-state.sh failed for /u, it is not merge-ready in this run, fix the cause or set REIN_PR_STATE_SH (E_PR_STATE): d".to_string(),
-        )]) {
+        for (err, code, line) in cases.into_iter().chain([
+            (
+                Error::PrState { url: "/u".into(), detail: "d".into() },
+                "E_PR_STATE",
+                "pr-pick-rs: pr-state.sh failed for /u, it is not merge-ready in this run, fix the cause or set REIN_PR_STATE_SH (E_PR_STATE): d".to_string(),
+            ),
+            (
+                Error::ThreadSpawn { source: io::Error::other("no threads") },
+                "E_THREAD_SPAWN",
+                "pr-pick-rs: could not start a thread, free system resources and run again (E_THREAD_SPAWN): no threads".to_string(),
+            ),
+            (
+                Error::WorkerPanic { detail: "boom".into() },
+                "E_WORKER_PANIC",
+                "pr-pick-rs: a worker thread panicked, report this bug at https://github.com/rein-pdm/pr-pick-rs/issues (E_WORKER_PANIC): boom".to_string(),
+            ),
+        ]) {
             assert_eq!(err.code(), code);
             assert_eq!(err.to_string(), line);
             assert!(
