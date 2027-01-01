@@ -35,12 +35,12 @@ fn main() -> ExitCode {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     match run(&args).and_then(|out| {
-        serde_json::to_string_pretty(&out).map_err(|source| error::Error::Json { source })
+        let text =
+            serde_json::to_string_pretty(&out).map_err(|source| error::Error::Json { source })?;
+        // `println!` panics on a closed stdout.
+        writeln!(io::stdout(), "{text}").map_err(|source| error::Error::WriteOutput { source })
     }) {
-        Ok(text) => {
-            println!("{text}");
-            ExitCode::SUCCESS
-        }
+        Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             let _ = writeln!(io::stderr(), "{err}");
             ExitCode::from(

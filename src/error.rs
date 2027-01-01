@@ -13,6 +13,8 @@ pub enum Error {
         "pr-pick-rs: pr-state.sh failed for {url}, it is not merge-ready in this run, fix the cause or set REIN_PR_STATE_SH (E_PR_STATE): {detail}"
     )]
     PrState { url: String, detail: String },
+    #[error("pr-pick-rs: cannot write the result to stdout (E_WRITE_OUTPUT): {source}")]
+    WriteOutput { source: std::io::Error },
     #[error("pr-pick-rs: {0}")]
     Shared(Shared),
     #[error("pr-pick-rs: could not encode the state as JSON, report this bug (E_JSON): {source}")]
@@ -52,6 +54,7 @@ impl Error {
         match self {
             Error::NoPrStateHome => "E_NO_PR_STATE_HOME",
             Error::PrState { .. } => "E_PR_STATE",
+            Error::WriteOutput { .. } => "E_WRITE_OUTPUT",
             Error::Shared(error) => error.code(),
             Error::Json { .. } => "E_JSON",
             Error::NotString { .. } => "E_STATE_NOT_STRING",
@@ -132,6 +135,11 @@ mod tests {
                 Error::BadPass { url: "/u".into(), file: "/s".into(), entry: "reviewed:x".into(), source: "x".parse::<u64>().unwrap_err() },
                 "E_BAD_PASS",
                 "pr-pick-rs: bad pass count in the state of /u in /s, fix or remove its entry in that file (E_BAD_PASS): reviewed:x: invalid digit found in string".to_string(),
+            ),
+            (
+                Error::WriteOutput { source: io::Error::other("closed") },
+                "E_WRITE_OUTPUT",
+                "pr-pick-rs: cannot write the result to stdout (E_WRITE_OUTPUT): closed".to_string(),
             ),
             (
                 Error::NoPrStateHome,

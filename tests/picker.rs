@@ -205,15 +205,15 @@ fn run(sb: &Sandbox, targets: &[&str]) -> Output {
     run_with(sb, targets, &[])
 }
 
-/// Run the picker on `targets` with the sandbox's stubs, then the `extra` environment.
-fn run_with(sb: &Sandbox, targets: &[&str], extra: &[(&str, &str)]) -> Output {
+/// The picker on `targets` with the sandbox's stubs.
+fn command(sb: &Sandbox, targets: &[&str]) -> Command {
     let path = format!(
         "{}:{}",
         sb.dir.join("bin").display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
-        .args(targets)
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"));
+    cmd.args(targets)
         .env("PATH", path)
         .env("REIN_PR_STATE_SH", sb.dir.join("bin/pr-state.sh"))
         .env("REIN_PROJECT_CLEANUP_STATE", sb.dir.join("state"))
@@ -222,7 +222,13 @@ fn run_with(sb: &Sandbox, targets: &[&str], extra: &[(&str, &str)]) -> Output {
         .env("READY_FILE", sb.dir.join("ready"))
         .env("FAILED_FILE", sb.dir.join("failed"))
         .env("CALLS_FILE", sb.dir.join("calls"))
-        .env("EVENTS_FILE", sb.dir.join("events"))
+        .env("EVENTS_FILE", sb.dir.join("events"));
+    cmd
+}
+
+/// Run the picker on `targets` with the sandbox's stubs, then the `extra` environment.
+fn run_with(sb: &Sandbox, targets: &[&str], extra: &[(&str, &str)]) -> Output {
+    command(sb, targets)
         .envs(extra.iter().copied())
         .output()
         .unwrap()
@@ -716,6 +722,22 @@ fn failed_error_write_keeps_the_exit_code() {
             .unwrap();
         assert_eq!(out.status.code(), Some(code), "args {args:?}");
     }
+}
+
+#[test]
+fn closed_stdout_fails_without_panic() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    // The read end closes before the child starts, so its write always fails.
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let out = command(&sb, &["o"]).stdout(writer).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
+    assert!(
+        stderr.starts_with("pr-pick-rs: cannot write the result to stdout (E_WRITE_OUTPUT): "),
+        "stderr: {stderr}"
+    );
 }
 
 #[test]
