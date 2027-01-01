@@ -433,9 +433,9 @@ fn many_checks_run_eight_at_a_time_with_the_same_result() {
     const UPDATED: &str = "2026-01-02T00:00:00Z";
     // 1-40: stale, ready. 41-80: stale, not ready. 81-100: stale, check fails.
     // 81-90 also have a stale "merge" entry, which must not count. 101-120: fresh cache.
-    // 81-90 are listed twice, as overlapping targets list them. Succeeding checks come first.
+    // 81-90 are listed twice, as overlapping targets list them. Failing checks come first.
     let state: Vec<(String, &str)> = (1..=120).map(|n| st(n, "reviewed:1")).collect();
-    let urls: Vec<(String, &str)> = (1..=120).chain(81..=90).map(|n| (url(n), UPDATED)).collect();
+    let urls: Vec<(String, &str)> = (81..=90).chain(1..=120).map(|n| (url(n), UPDATED)).collect();
     let stale_cache: Vec<(String, &str, &str)> = (81..=90).map(|n| (url(n), OLD, "merge")).collect();
     let fresh_cache: Vec<(String, &str, &str)> =
         (101..=120).map(|n| (url(n), UPDATED, if n <= 110 { "merge" } else { "review" })).collect();
@@ -450,12 +450,13 @@ fn many_checks_run_eight_at_a_time_with_the_same_result() {
     let out = run(&sb, &["o"]);
     assert!(out.status.success(), "picker failed: {}", String::from_utf8_lossy(&out.stderr));
     let pick: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(pick, pick_json(&url(1), "2", false));
+    // No checked entry is merge-ready yet, so the first fresh "merge" entry wins.
+    assert_eq!(pick, pick_json(&url(101), "2", false));
 
-    // One run makes exactly 8 checks, the first 8 stale URLs, and none for the fresh cache.
+    // One run makes exactly 8 checks, the first 8 stale URLs (all fail), and none for the fresh cache.
     let mut calls = read_lines(&sb.dir.join("calls"));
     calls.sort();
-    let mut first: Vec<String> = (1..=8).map(url).collect();
+    let mut first: Vec<String> = (81..=88).map(url).collect();
     first.sort();
     assert_eq!(calls, first);
 
@@ -464,24 +465,26 @@ fn many_checks_run_eight_at_a_time_with_the_same_result() {
     assert!(peak > 1, "checks did not overlap");
     assert!(peak <= 8, "{peak} checks ran at once");
 
-    // A second run checks the next 8 stale URLs, because the first 8 are cached now.
+    // A second run checks the next 8: failed checks do not hold them back.
     fs::remove_file(sb.dir.join("calls")).unwrap();
     fs::remove_file(sb.dir.join("events")).unwrap();
     let out = run(&sb, &["o"]);
     assert!(out.status.success(), "picker failed: {}", String::from_utf8_lossy(&out.stderr));
+    let pick: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(pick, pick_json(&url(1), "2", false));
     let mut calls = read_lines(&sb.dir.join("calls"));
     calls.sort();
-    let mut second: Vec<String> = (9..=16).map(url).collect();
+    let mut second: Vec<String> = (89..=90).chain(1..=6).map(url).collect();
     second.sort();
     assert_eq!(calls, second);
 
     // The cache holds the checked results, and the untouched entries.
     let mut expected = Map::new();
-    for n in 1..=16 {
+    for n in 1..=6 {
         expected.insert(url(n), json!({"t": UPDATED, "task": "merge"}));
     }
     for n in 81..=90 {
-        expected.insert(url(n), json!({"t": OLD, "task": "merge"}));
+        expected.insert(url(n), json!({"t": UPDATED, "tries": 1}));
     }
     for n in 101..=120 {
         let task = if n <= 110 { "merge" } else { "review" };
