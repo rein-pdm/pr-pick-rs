@@ -1,9 +1,11 @@
-use crate::error::Error;
+use crate::error::{Error, Shared};
 
 /// Turn a target (owner, owner/repo, or GitHub URL) into `owner` or `owner/repo`.
 pub fn normalize(raw: &str) -> Result<String, Error> {
     let mut t = raw;
-    if let Some(i) = t.find("://").filter(|_| t.starts_with("http")) {
+    if t.starts_with("http")
+        && let Some(i) = t.find("://")
+    {
         t = &t[i + 3..];
     }
     t = t.strip_prefix("www.").unwrap_or(t);
@@ -18,7 +20,10 @@ pub fn normalize(raw: &str) -> Result<String, Error> {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
     };
     if parts.len() > 2 || !parts.iter().all(valid_part) {
-        return Err(Error::BadTarget { raw: raw.into() });
+        return Err(Shared::BadTarget {
+            target: raw.to_string(),
+        }
+        .into());
     }
     Ok(t.to_string())
 }
@@ -35,8 +40,14 @@ mod tests {
 
     #[test]
     fn strips_url_parts() {
-        assert_eq!(normalize("https://github.com/fideslayer/web/").unwrap(), "fideslayer/web");
-        assert_eq!(normalize("https://www.github.com/fideslayer/web.git").unwrap(), "fideslayer/web");
+        assert_eq!(
+            normalize("https://github.com/fideslayer/web/").unwrap(),
+            "fideslayer/web"
+        );
+        assert_eq!(
+            normalize("https://www.github.com/fideslayer/web.git").unwrap(),
+            "fideslayer/web"
+        );
     }
 
     #[test]

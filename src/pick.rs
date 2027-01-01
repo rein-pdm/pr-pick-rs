@@ -3,7 +3,6 @@ use crate::github::{Candidate, Ref};
 use crate::state::Json;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 /// The pick: the pull request, its pass number, and whether it is a retry.
 #[derive(Debug, PartialEq)]
@@ -39,7 +38,9 @@ impl<'a> Stack<'a> {
 
     fn parent(&self, url: &str) -> Option<&'a str> {
         let base = self.base.get(url)?;
-        self.head.get(&format!("{} {}", repo_part(url), base)).copied()
+        self.head
+            .get(&format!("{} {}", repo_part(url), base))
+            .copied()
     }
 
     /// Open ancestors of a pull request. The walk stops after 50 steps.
@@ -66,20 +67,13 @@ struct Ranked {
 
 /// Choose the next pull request to handle, or `None` when none is left.
 /// `ready` holds the merge-ready pull requests (task `merge`).
-/// `state_path` is the state file of `state`, named in entry errors.
 pub fn next(
     candidates: &[Candidate],
     state: &Json,
     at: &Json,
     ready: &HashSet<String>,
     refs: &[Ref],
-    state_path: &Path,
 ) -> Result<Option<Pick>, Error> {
-    let entry_err = |url: &str, detail: &str| Error::StateEntry {
-        path: state_path.to_path_buf(),
-        url: url.into(),
-        detail: detail.into(),
-    };
     let stack = Stack::new(refs);
     let mut ranked: Vec<Ranked> = Vec::new();
 
@@ -87,14 +81,26 @@ pub fn next(
         let url = c.url.as_str();
         let entry = match state.get(url) {
             None | Some(Value::Null) => {
-                ranked.push(Ranked { pick: Pick { pr: url.into(), pass: "1".into(), retry: false }, rank: 1 });
+                ranked.push(Ranked {
+                    pick: Pick {
+                        pr: url.into(),
+                        pass: "1".into(),
+                        retry: false,
+                    },
+                    rank: 1,
+                });
                 continue;
             }
-            Some(v) => v.as_str().ok_or_else(|| entry_err(url, "is not a string"))?,
+            Some(v) => v.as_str().ok_or_else(|| Error::NotString {
+                url: url.to_string(),
+            })?,
         };
 
         if let Some(n) = entry.strip_prefix("reviewed:") {
-            let n: u64 = n.parse().map_err(|_| entry_err(url, "has a pass count that is not a number"))?;
+            let n: u64 = n.parse().map_err(|_| Error::BadPass {
+                url: url.to_string(),
+                entry: entry.to_string(),
+            })?;
             let rank = if ready.contains(url) {
                 -1
             } else {
@@ -103,14 +109,35 @@ pub fn next(
                     _ => 0,
                 }
             };
-            ranked.push(Ranked { pick: Pick { pr: url.into(), pass: (n + 1).to_string(), retry: false }, rank });
+            ranked.push(Ranked {
+                pick: Pick {
+                    pr: url.into(),
+                    pass: (n + 1).to_string(),
+                    retry: false,
+                },
+                rank,
+            });
         } else if let Some(pass) = entry.strip_prefix("waiting:") {
             // The parent is still open, so this child waits.
             if stack.depth(url) == 0 {
-                ranked.push(Ranked { pick: Pick { pr: url.into(), pass: pass.into(), retry: false }, rank: 1 });
+                ranked.push(Ranked {
+                    pick: Pick {
+                        pr: url.into(),
+                        pass: pass.into(),
+                        retry: false,
+                    },
+                    rank: 1,
+                });
             }
         } else if let Some(pass) = entry.strip_prefix("started:") {
-            ranked.push(Ranked { pick: Pick { pr: url.into(), pass: pass.into(), retry: true }, rank: 2 });
+            ranked.push(Ranked {
+                pick: Pick {
+                    pr: url.into(),
+                    pass: pass.into(),
+                    retry: true,
+                },
+                rank: 2,
+            });
         }
     }
 
@@ -124,7 +151,10 @@ mod tests {
     use serde_json::json;
 
     fn cand(url: &str, updated: &str) -> Candidate {
-        Candidate { url: url.into(), updated: updated.into() }
+        Candidate {
+            url: url.into(),
+            updated: updated.into(),
+        }
     }
 
     fn map(v: Value) -> Json {
@@ -133,33 +163,72 @@ mod tests {
 
     #[test]
     fn new_pull_request_comes_before_stuck_one() {
-        let cands = [cand("https://github.com/o/r/pull/1", "t1"), cand("https://github.com/o/r/pull/2", "t1")];
+        let cands = [
+            cand("https://github.com/o/r/pull/1", "t1"),
+            cand("https://github.com/o/r/pull/2", "t1"),
+        ];
         let state = map(json!({"https://github.com/o/r/pull/1": "started:1"}));
-        let pick = next(&cands, &state, &Json::new(), &HashSet::new(), &[], Path::new("s.json")).unwrap().unwrap();
-        assert_eq!(pick, Pick { pr: "https://github.com/o/r/pull/2".into(), pass: "1".into(), retry: false });
+        let pick = next(&cands, &state, &Json::new(), &HashSet::new(), &[])
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            pick,
+            Pick {
+                pr: "https://github.com/o/r/pull/2".into(),
+                pass: "1".into(),
+                retry: false
+            }
+        );
     }
 
     #[test]
     fn parent_comes_before_child() {
         let refs = [
-            Ref { url: "https://github.com/o/r/pull/1".into(), base: "main".into(), head: "a".into(), cross: false },
-            Ref { url: "https://github.com/o/r/pull/2".into(), base: "a".into(), head: "b".into(), cross: false },
+            Ref {
+                url: "https://github.com/o/r/pull/1".into(),
+                base: "main".into(),
+                head: "a".into(),
+                cross: false,
+            },
+            Ref {
+                url: "https://github.com/o/r/pull/2".into(),
+                base: "a".into(),
+                head: "b".into(),
+                cross: false,
+            },
         ];
-        let cands = [cand("https://github.com/o/r/pull/2", "t1"), cand("https://github.com/o/r/pull/1", "t1")];
-        let pick = next(&cands, &Json::new(), &Json::new(), &HashSet::new(), &refs, Path::new("s.json")).unwrap().unwrap();
+        let cands = [
+            cand("https://github.com/o/r/pull/2", "t1"),
+            cand("https://github.com/o/r/pull/1", "t1"),
+        ];
+        let pick = next(&cands, &Json::new(), &Json::new(), &HashSet::new(), &refs)
+            .unwrap()
+            .unwrap();
         assert_eq!(pick.pr, "https://github.com/o/r/pull/1");
     }
 
     #[test]
     fn merge_ready_review_comes_first() {
-        let cands = [cand("https://github.com/o/r/pull/1", "t1"), cand("https://github.com/o/r/pull/2", "t1")];
+        let cands = [
+            cand("https://github.com/o/r/pull/1", "t1"),
+            cand("https://github.com/o/r/pull/2", "t1"),
+        ];
         let state = map(json!({
             "https://github.com/o/r/pull/1": "reviewed:1",
             "https://github.com/o/r/pull/2": "reviewed:1",
         }));
         let ready: HashSet<String> = ["https://github.com/o/r/pull/2".to_string()].into();
-        let at = map(json!({"https://github.com/o/r/pull/1": "t9", "https://github.com/o/r/pull/2": "t9"}));
-        let pick = next(&cands, &state, &at, &ready, &[], Path::new("s.json")).unwrap().unwrap();
-        assert_eq!(pick, Pick { pr: "https://github.com/o/r/pull/2".into(), pass: "2".into(), retry: false });
+        let at = map(
+            json!({"https://github.com/o/r/pull/1": "t9", "https://github.com/o/r/pull/2": "t9"}),
+        );
+        let pick = next(&cands, &state, &at, &ready, &[]).unwrap().unwrap();
+        assert_eq!(
+            pick,
+            Pick {
+                pr: "https://github.com/o/r/pull/2".into(),
+                pass: "2".into(),
+                retry: false
+            }
+        );
     }
 }

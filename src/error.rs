@@ -1,95 +1,148 @@
-//! The picker's errors. Each has a code, and every report uses one line format.
+//! Every failure of a run. `code()` is stable; `Display` is the one stderr line.
+pub use cleanup_next_issue_getter::error::Error as Shared;
+use std::path::Path;
 
-use std::path::PathBuf;
-use thiserror::Error as ThisError;
-
-#[derive(Debug, ThisError)]
+/// The shared failures, plus the ones that only the picker has.
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "bad target {raw}. Expected owner, owner/repo, or a github.com URL of one, with letters, digits, '.', '_' or '-'"
+        "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PR_STATE_SH, the merge-ready checks were skipped (E_NO_PR_STATE_HOME)"
     )]
-    BadTarget { raw: String },
-    #[error("HOME is not set. Set HOME, or set REIN_PROJECT_CLEANUP_STATE and REIN_PR_STATE_SH")]
-    NoHome,
-    #[error("cannot run gh for {target}: {source}. Install the GitHub CLI and put gh on PATH")]
-    GhSpawn {
-        target: String,
-        source: std::io::Error,
-    },
+    NoPrStateHome,
     #[error(
-        "gh failed for {target} ({status}): {stderr}. Run `gh auth status`, then check the target"
+        "pr-pick-rs: pr-state.sh failed for {url}, it is not merge-ready in this run, fix the cause or set REIN_PR_STATE_SH (E_PR_STATE): {detail}"
     )]
-    GhFailed {
-        target: String,
-        status: std::process::ExitStatus,
-        stderr: String,
-    },
-    #[error("gh printed invalid JSON for {target}: {source}. Update the GitHub CLI")]
-    GhParse {
-        target: String,
-        source: serde_json::Error,
-    },
-    #[error("cannot use {}: {source}. Check that the path exists and that it can be read and written", path.display())]
-    Io {
-        path: PathBuf,
-        source: std::io::Error,
-    },
-    #[error("system clock is before 1970: {source}. Set the clock to the current time")]
-    Clock { source: std::time::SystemTimeError },
-    #[error("{} is not valid JSON: {source}. Fix the file, or delete it to start the day again", path.display())]
-    StateParse {
-        path: PathBuf,
-        source: serde_json::Error,
-    },
-    #[error("{}: entry for {url} {detail}. Expected a string such as \"reviewed:1\". Fix that entry, or delete the file to start the day again", path.display())]
-    StateEntry {
-        path: PathBuf,
-        url: String,
-        detail: String,
-    },
-    #[error("{} is not a JSON object. Expected {{\"<pull request url>\": value}}. Fix the file, or delete it to start the day again", path.display())]
-    StateNotObject { path: PathBuf },
-    #[error("cannot encode state for {}: {source}. This is a bug in pr-pick-rs; report it", path.display())]
-    Encode {
-        path: PathBuf,
-        source: serde_json::Error,
-    },
-    #[error("{detail} for {url} from {}. Expected a JSON object with a string task. Fix the script, or set REIN_PR_STATE_SH", script.display())]
-    PrState {
-        script: PathBuf,
-        url: String,
-        detail: String,
-    },
+    PrState { url: String, detail: String },
+    #[error("pr-pick-rs: {0}")]
+    Shared(Shared),
+    #[error("pr-pick-rs: could not encode the state as JSON, report this bug (E_JSON): {source}")]
+    Json { source: serde_json::Error },
+    #[error(
+        "pr-pick-rs: state of {url} is not a string, fix or remove its entry in today's state file (E_STATE_NOT_STRING)"
+    )]
+    NotString { url: String },
+    #[error(
+        "pr-pick-rs: bad pass count in the state of {url}, fix or remove its entry in today's state file (E_BAD_PASS): {entry}"
+    )]
+    BadPass { url: String, entry: String },
+}
+
+// Not `#[from]`: that makes the getter's error, which names the getter, the `source()`.
+impl From<Shared> for Error {
+    fn from(error: Shared) -> Self {
+        Error::Shared(error)
+    }
 }
 
 impl Error {
-    /// The stable code of this error, printed in every report line.
+    pub fn io(path: &Path, source: std::io::Error) -> Self {
+        Shared::io(path, source).into()
+    }
+
+    // code() is read by the tests only; the printed line already holds the code.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn code(&self) -> &'static str {
         match self {
-            Error::BadTarget { .. } => "E_BAD_TARGET",
-            Error::NoHome => "E_NO_HOME",
-            Error::Io { .. } | Error::Encode { .. } => "E_IO",
-            Error::Clock { .. } => "E_CLOCK",
-            Error::StateNotObject { .. } | Error::StateParse { .. } => "E_STATE_NOT_OBJECT",
-            Error::GhSpawn { .. } | Error::GhFailed { .. } => "E_GH",
-            Error::GhParse { .. } => "E_GH_PARSE",
-            Error::StateEntry { .. } => "E_STATE_ENTRY",
+            Error::NoPrStateHome => "E_NO_PR_STATE_HOME",
             Error::PrState { .. } => "E_PR_STATE",
+            Error::Shared(error) => error.code(),
+            Error::Json { .. } => "E_JSON",
+            Error::NotString { .. } => "E_STATE_NOT_STRING",
+            Error::BadPass { .. } => "E_BAD_PASS",
         }
     }
 }
 
-/// Print one report line: `pr-pick-rs: <level>: <code>: <message>`.
-pub fn report(level: &str, err: &Error) {
-    eprintln!("pr-pick-rs: {level}: {}: {err}", err.code());
-}
+#[cfg(test)]
+mod tests {
+    use super::{Error, Shared};
+    use std::error::Error as _;
+    use std::{
+        io,
+        time::{Duration, UNIX_EPOCH},
+    };
 
-/// Join the lines of captured output into one line, for a report.
-pub fn one_line(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes)
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+    #[test]
+    fn codes_and_lines_are_stable() {
+        let clock = || {
+            UNIX_EPOCH
+                .duration_since(UNIX_EPOCH + Duration::from_secs(5))
+                .unwrap_err()
+        };
+        let parse = || serde_json::from_str::<u8>("x").unwrap_err();
+        let cases = [
+            (
+                Shared::BadTarget { target: "x".into() }.into(),
+                "E_BAD_TARGET",
+                "pr-pick-rs: bad target \"x\", use owner, owner/repo or a GitHub URL (E_BAD_TARGET)".to_string(),
+            ),
+            (
+                Error::io("/p".as_ref(), io::Error::other("denied")),
+                "E_IO",
+                "pr-pick-rs: could not use /p, fix the cause and run again (E_IO): denied".to_string(),
+            ),
+            (
+                Shared::Clock { cause: clock() }.into(),
+                "E_CLOCK",
+                format!("pr-pick-rs: system clock is before 1970, set the system clock (E_CLOCK): {}", clock()),
+            ),
+            (
+                Shared::NotObject { path: "/s".into(), what: "record of picks", detail: "d".into() }.into(),
+                "E_STATE_NOT_OBJECT",
+                "pr-pick-rs: /s is not a valid record of picks. Fix the file, or delete it (the data in it is lost) (E_STATE_NOT_OBJECT): d".to_string(),
+            ),
+            (
+                Shared::NoHome.into(),
+                "E_NO_HOME",
+                "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PROJECT_CLEANUP_STATE (E_NO_HOME)".to_string(),
+            ),
+            (
+                Error::Json { source: parse() },
+                "E_JSON",
+                format!("pr-pick-rs: could not encode the state as JSON, report this bug (E_JSON): {}", parse()),
+            ),
+            (
+                Shared::GhSpawn { target: "o".into(), cause: io::Error::other("missing") }.into(),
+                "E_GH_SPAWN",
+                "pr-pick-rs: could not run gh for o, fix the cause and run again (E_GH_SPAWN): missing".to_string(),
+            ),
+            (
+                Shared::GhExit { target: "o".into(), status: Default::default() }.into(),
+                "E_GH",
+                format!("pr-pick-rs: gh failed for o, see the gh message above (E_GH): {}", std::process::ExitStatus::default()),
+            ),
+            (
+                Shared::GhParse { target: "o/r".into(), what: "pull request list", line: 1, column: 1 }.into(),
+                "E_GH_PARSE",
+                "pr-pick-rs: gh output for o/r is not the expected pull request list JSON, update gh and run again (E_GH_PARSE): line 1 column 1".to_string(),
+            ),
+            (
+                Error::NotString { url: "/u".into() },
+                "E_STATE_NOT_STRING",
+                "pr-pick-rs: state of /u is not a string, fix or remove its entry in today's state file (E_STATE_NOT_STRING)".to_string(),
+            ),
+            (
+                Error::BadPass { url: "/u".into(), entry: "reviewed:x".into() },
+                "E_BAD_PASS",
+                "pr-pick-rs: bad pass count in the state of /u, fix or remove its entry in today's state file (E_BAD_PASS): reviewed:x".to_string(),
+            ),
+            (
+                Error::NoPrStateHome,
+                "E_NO_PR_STATE_HOME",
+                "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PR_STATE_SH, the merge-ready checks were skipped (E_NO_PR_STATE_HOME)".to_string(),
+            ),
+        ];
+        for (err, code, line) in cases.into_iter().chain([(
+            Error::PrState { url: "/u".into(), detail: "d".into() },
+            "E_PR_STATE",
+            "pr-pick-rs: pr-state.sh failed for /u, it is not merge-ready in this run, fix the cause or set REIN_PR_STATE_SH (E_PR_STATE): d".to_string(),
+        )]) {
+            assert_eq!(err.code(), code);
+            assert_eq!(err.to_string(), line);
+            assert!(
+                err.source()
+                    .is_none_or(|c| !c.to_string().starts_with("cleanup-next-issue-getter:"))
+            );
+        }
+    }
 }

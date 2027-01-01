@@ -7,6 +7,7 @@ license = "PolyForm-Shield-1.0.0"
 repository = "https://github.com/rein-pdm/pr-pick-rs"
 
 [dependencies]
+cleanup-next-issue-getter = { git = "https://github.com/rein-pdm/cleanup-next-issue-getter", rev = "a564f7843b008875185c1da8f6c03547472ba7a8" }
+thiserror = "2.0.28"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.158"
-thiserror = "2.0.28"
