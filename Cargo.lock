@@ -4,8 +4,8 @@ version = 4
 
 [[package]]
 name = "cleanup-next-issue-getter"
-version = "0.1.0"
-source = "git+https://github.com/rein-pdm/cleanup-next-issue-getter?rev=a564f7843b008875185c1da8f6c03547472ba7a8#a564f7843b008875185c1da8f6c03547472ba7a8"
+version = "0.2.0"
+source = "git+https://github.com/rein-pdm/cleanup-next-issue-getter?rev=02954086815fcb511c4e754dcfb7423ea44b21e6#02954086815fcb511c4e754dcfb7423ea44b21e6"
 dependencies = [
  "serde",
  "serde_json",
