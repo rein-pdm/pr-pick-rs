@@ -741,6 +741,22 @@ fn closed_stdout_fails_without_panic() {
 }
 
 #[test]
+fn thread_spawn_failure_fails_with_one_line() {
+    let sb = Sandbox::new();
+    fx_empty().write(&sb);
+    // A stack this large cannot be reserved, so the first worker thread does not start.
+    let out = run_with(&sb, &["o"], &[("RUST_MIN_STACK", "1000000000000000")]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty(), "stdout was not empty");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(err.lines().count(), 1, "stderr: {err}");
+    assert!(
+        err.starts_with("pr-pick-rs: could not start a thread, free system resources and run again (E_THREAD_SPAWN): "),
+        "stderr: {err}"
+    );
+}
+
+#[test]
 fn url_targets_become_owner_and_repo() {
     for target in [
         "https://github.com/o/r",

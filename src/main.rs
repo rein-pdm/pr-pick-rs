@@ -11,6 +11,7 @@ use std::{
     collections::HashSet,
     env, fs,
     io::{self, Write},
+    panic,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
     thread,
@@ -28,6 +29,13 @@ struct Output {
 }
 
 fn main() -> ExitCode {
+    // A worker panic becomes E_WORKER_PANIC, so only a main-thread panic keeps the default message.
+    let default_hook = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        if thread::current().name() == Some("main") {
+            default_hook(info);
+        }
+    }));
     // A non-UTF-8 argument becomes a bad target; `env::args` panics on it.
     let args: Vec<String> = env::args_os()
         .skip(1)
@@ -161,7 +169,7 @@ fn pr_state_script() -> Option<PathBuf> {
 }
 
 /// Run `work` on each item, `LIMIT` at a time. `done` gets each chunk's results in input order; its error stops the run.
-fn run_chunks<T: Sync, R: Send, E>(
+fn run_chunks<T: Sync, R: Send, E: From<error::Error>>(
     items: &[T],
     work: impl Fn(&T) -> R + Sync,
     mut done: impl FnMut(&[T], Vec<R>) -> Result<(), E>,
@@ -169,15 +177,38 @@ fn run_chunks<T: Sync, R: Send, E>(
     let work = &work;
     for chunk in items.chunks(LIMIT) {
         let results = thread::scope(|s| {
-            let handles: Vec<_> = chunk
-                .iter()
-                .map(|item| s.spawn(move || work(item)))
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| h.join().expect("worker thread panicked"))
-                .collect::<Vec<R>>()
-        });
+            let mut handles = Vec::new();
+            let mut failure = None;
+            for item in chunk {
+                match thread::Builder::new().spawn_scoped(s, move || work(item)) {
+                    Ok(h) => handles.push(h),
+                    Err(source) => {
+                        failure = Some(error::Error::ThreadSpawn { source });
+                        break;
+                    }
+                }
+            }
+            // Join every started thread: `thread::scope` panics on an unjoined panicked thread.
+            let mut results = Vec::new();
+            for h in handles {
+                match h.join() {
+                    Ok(r) => results.push(r),
+                    Err(payload) => {
+                        let text = payload
+                            .downcast_ref::<&str>()
+                            .map(|s| s.to_string())
+                            .or_else(|| payload.downcast_ref::<String>().cloned())
+                            .unwrap_or_default();
+                        let detail = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        failure.get_or_insert(error::Error::WorkerPanic { detail });
+                    }
+                }
+            }
+            match failure {
+                Some(err) => Err(err),
+                None => Ok(results),
+            }
+        })?;
         done(chunk, results)?;
     }
     Ok(())
@@ -243,5 +274,30 @@ fn pr_task(script: &Path, url: &str) -> Result<String, error::Error> {
     match parsed.get("task").and_then(Value::as_str) {
         Some(task) if !task.is_empty() => Ok(task.to_string()),
         _ => Err(fail("output has no task".into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_panic_is_a_coded_error() {
+        let err = run_chunks(
+            &[1, 2],
+            |n| {
+                if *n == 2 {
+                    panic!("boom");
+                }
+                *n
+            },
+            |_, _| Ok::<(), error::Error>(()),
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "E_WORKER_PANIC");
+        assert_eq!(
+            err.to_string(),
+            "pr-pick-rs: a worker thread panicked, report this bug at https://github.com/rein-pdm/pr-pick-rs/issues (E_WORKER_PANIC): boom"
+        );
     }
 }
