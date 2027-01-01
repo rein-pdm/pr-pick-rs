@@ -16,7 +16,7 @@ use std::{
     thread,
 };
 
-/// Most `gh` and `pr-state.sh` calls that run at once.
+/// Most `gh` and `pr-state.sh` calls that run at once. One run also checks at most this many stale pull requests.
 const LIMIT: usize = 8;
 
 #[derive(Serialize)]
@@ -63,18 +63,25 @@ fn run(args: &[String]) -> Result<Output, String> {
 
     // One check per URL, even when two targets list it.
     let mut seen = HashSet::new();
-    let stale: Vec<&github::Candidate> =
-        reviewed.iter().copied().filter(|c| fresh_task(&ready_map, c).is_none() && seen.insert(c.url.as_str())).collect();
+    // shortcut: at most LIMIT checks per run, so a merge-ready pull request can wait for a later run; upgrade when runs must check all.
+    let mut stale: Vec<&github::Candidate> = reviewed
+        .iter()
+        .copied()
+        .filter(|c| fresh_task(&ready_map, c).is_none() && seen.insert(c.url.as_str()))
+        .collect();
+    // Failed checks go last, so they never hold back a pull request that was not tried.
+    stale.sort_by_key(|c| tries(&ready_map, c));
+    stale.truncate(LIMIT);
     run_chunks(&stale, |c| pr_task(&pr_state, &c.url), |chunk, tasks| {
-        let mut added = false;
         for (c, task) in chunk.iter().zip(tasks) {
-            // A failed state check skips that pull request; it never stops the picker.
-            if let Some(task) = task {
-                ready_map.insert(c.url.clone(), serde_json::json!({"t": c.updated, "task": task}));
-                added = true;
-            }
+            // A failed or empty check records the try; it never counts as merge-ready or stops the picker.
+            let entry = match task.filter(|t| !t.is_empty()) {
+                Some(task) => serde_json::json!({"t": c.updated, "task": task}),
+                None => serde_json::json!({"t": c.updated, "tries": tries(&ready_map, c) + 1}),
+            };
+            ready_map.insert(c.url.clone(), entry);
         }
-        if added { state::write(&files.ready, &ready_map) } else { Ok(()) }
+        state::write(&files.ready, &ready_map)
     })?;
 
     let mut ready = HashSet::new();
@@ -145,6 +152,11 @@ fn fresh_task(ready_map: &state::Json, c: &github::Candidate) -> Option<String> 
         .and_then(Value::as_str)
         .filter(|t| !t.is_empty())
         .map(str::to_string)
+}
+
+/// How many checks of this pull request failed since its last good one.
+fn tries(ready_map: &state::Json, c: &github::Candidate) -> u64 {
+    ready_map.get(&c.url).and_then(|e| e.get("tries")).and_then(Value::as_u64).unwrap_or(0)
 }
 
 /// Run `pr-state.sh` for one pull request and return its `task`, or `None` on failure.
