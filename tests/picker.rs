@@ -16,9 +16,10 @@ const OLD: &str = "2000-01-01T00:00:00Z";
 
 /// A stub gh: prints the rows of $STUB_URLS or $STUB_REFS, fails when $STUB_FAIL
 /// is set, fails with an stderr line for the repository $STUB_FAIL_REPO, and records
-/// its arguments in $GH_ARGS.
+/// its arguments in $GH_ARGS. It logs its start and end in $GH_EVENTS when set.
 const GH_STUB: &str = r#"#!/bin/sh
 [ -z "${GH_ARGS:-}" ] || echo "$*" >> "$GH_ARGS"
+[ -z "${GH_EVENTS:-}" ] || { echo "start gh" >> "$GH_EVENTS"; sleep 0.05; echo "end gh" >> "$GH_EVENTS"; }
 [ -z "${STUB_FAIL:-}" ] || exit 1
 [ -z "${STUB_FAIL_REPO:-}" ] || case "$*" in *"-R $STUB_FAIL_REPO "*) echo "gh: no access to $STUB_FAIL_REPO" >&2; exit 1;; esac
 case "$*" in
@@ -445,15 +446,7 @@ fn many_checks_run_eight_at_a_time_with_the_same_result() {
     assert_eq!(calls, stale);
 
     // Checks overlap, and never more than 8 run at once.
-    let (mut now, mut peak) = (0, 0);
-    for line in read_lines(&sb.dir.join("events")) {
-        match line.split_once(' ') {
-            Some(("start", _)) => now += 1,
-            Some(("end", _)) => now -= 1,
-            _ => {}
-        }
-        peak = peak.max(now);
-    }
+    let peak = peak(&sb.dir.join("events"));
     assert!(peak > 1, "checks did not overlap");
     assert!(peak <= 8, "{peak} checks ran at once");
 
@@ -474,6 +467,38 @@ fn many_checks_run_eight_at_a_time_with_the_same_result() {
     }
     let cache = sb.dir.join("state").join(format!("{}.ready.json", today()));
     assert_eq!(read_json(&cache), Value::Object(expected));
+}
+
+/// The most stub calls that ran at once, from their start and end lines.
+fn peak(events: &PathBuf) -> usize {
+    let (mut now, mut peak) = (0, 0);
+    for line in read_lines(events) {
+        match line.split_once(' ') {
+            Some(("start", _)) => now += 1,
+            Some(("end", _)) => now -= 1,
+            _ => {}
+        }
+        peak = peak.max(now);
+    }
+    peak
+}
+
+#[test]
+fn target_lists_run_eight_at_a_time() {
+    let sb = Sandbox::new();
+    Fixture::new(&[]).write(&sb);
+    let out = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
+        .args((1..=10).map(|i| format!("o/r{i}")))
+        .env("PATH", format!("{}:{}", sb.dir.join("bin").display(), std::env::var("PATH").unwrap_or_default()))
+        .env("GH_EVENTS", sb.dir.join("events"))
+        .env("STUB_URLS", sb.dir.join("urls.json"))
+        .env("REIN_PROJECT_CLEANUP_STATE", sb.dir.join("state"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "picker failed: {}", String::from_utf8_lossy(&out.stderr));
+    let peak = peak(&sb.dir.join("events"));
+    assert!(peak > 1, "target lists did not overlap");
+    assert!(peak <= 8, "{peak} target lists ran at once");
 }
 
 #[test]

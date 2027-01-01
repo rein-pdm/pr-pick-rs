@@ -48,19 +48,9 @@ fn run(args: &[String]) -> Result<Output, String> {
     let targets = args.iter().map(|a| target::normalize(a)).collect::<Result<Vec<_>, _>>()?;
     let files = state::open()?;
 
-    let mut lines = Vec::new();
-    for t in &targets {
-        lines.extend(github::list_candidates(t)?);
-    }
+    let lines = list_all(&targets, github::list_candidates)?;
     let repos: Vec<String> = github::repos_of(&lines).into_iter().collect();
-    let mut refs = Vec::new();
-    run_chunks(&repos, |repo| github::list_refs(repo), |_, results| -> Result<(), String> {
-        for (stderr, rows) in results {
-            eprint!("{}", String::from_utf8_lossy(&stderr));
-            refs.extend(rows?);
-        }
-        Ok(())
-    })?;
+    let refs = list_all(&repos, github::list_refs)?;
 
     let state_map = state::read(&files.state)?;
     let mut ready_map = state::read(&files.ready)?;
@@ -127,6 +117,22 @@ fn run_chunks<T: Sync, R: Send, E>(
         done(chunk, results)?;
     }
     Ok(())
+}
+
+/// Run one `gh` list per name, in parallel. Rows and `gh` stderr keep the order of the names.
+fn list_all<T: Send>(
+    names: &[String],
+    list: impl Fn(&str) -> (Vec<u8>, Result<Vec<T>, String>) + Sync,
+) -> Result<Vec<T>, String> {
+    let mut all = Vec::new();
+    run_chunks(names, |name| list(name), |_, results| -> Result<(), String> {
+        for (stderr, rows) in results {
+            eprint!("{}", String::from_utf8_lossy(&stderr));
+            all.extend(rows?);
+        }
+        Ok(())
+    })?;
+    Ok(all)
 }
 
 /// The task that the cache holds for this pull request, when its entry is for the current update time.
