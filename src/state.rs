@@ -1,7 +1,7 @@
 use crate::error::{Error, Shared};
 use cleanup_next_issue_getter::state::{self, utc_day};
 use std::{
-    env, fs,
+    env, fs, io,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -33,9 +33,16 @@ pub fn open() -> Result<Files, Error> {
     let mut day = utc_day(now);
     // shortcut: a run with no record for 6 hours counts as over, upgrade when a pass can wait longer than that between records.
     let run = dir.join("run");
-    if modified_within(&run, Duration::from_secs(360 * 60))
-        && let Ok(text) = fs::read_to_string(&run)
-    {
+    // No run file means no run. Any other failure is reported, so the day is never guessed.
+    let fresh = match fs::metadata(&run).and_then(|m| m.modified()) {
+        Ok(at) => at
+            .elapsed()
+            .is_ok_and(|age| age < Duration::from_secs(360 * 60)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(source) => return Err(Error::io(&run, source)),
+    };
+    if fresh {
+        let text = fs::read_to_string(&run).map_err(|source| Error::io(&run, source))?;
         let d = text.trim_end_matches('\n');
         if !d.is_empty() {
             day = d.to_string();
@@ -53,14 +60,6 @@ pub fn open() -> Result<Files, Error> {
         }
     }
     Ok(files)
-}
-
-fn modified_within(path: &Path, limit: Duration) -> bool {
-    fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.elapsed().ok())
-        .is_some_and(|age| age < limit)
 }
 
 /// Read a state or cache file. It must hold one JSON object; `what` names it in the error.

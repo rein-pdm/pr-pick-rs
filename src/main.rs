@@ -13,7 +13,7 @@ use std::{
     env, fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    process::{Command, ExitCode, Stdio},
+    process::{Command, ExitCode},
     thread,
 };
 
@@ -29,7 +29,11 @@ struct Output {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
+    // A non-UTF-8 argument becomes a bad target; `env::args` panics on it.
+    let args: Vec<String> = env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
     match run(&args) {
         Ok(out) => {
             println!(
@@ -96,10 +100,11 @@ fn run(args: &[String]) -> Result<Output, error::Error> {
                     |c| pr_task(&script, &c.url),
                     |chunk, tasks| {
                         for (c, task) in chunk.iter().zip(tasks) {
-                            // A failed or empty check records the try; it never counts as merge-ready or stops the picker.
-                            let entry = match task.filter(|t| !t.is_empty()) {
-                                Some(task) => serde_json::json!({"t": c.updated, "task": task}),
-                                None => {
+                            // A failed check is reported and records the try; it never counts as merge-ready or stops the picker.
+                            let entry = match task {
+                                Ok(task) => serde_json::json!({"t": c.updated, "task": task}),
+                                Err(err) => {
+                                    let _ = writeln!(io::stderr(), "{err}");
                                     serde_json::json!({"t": c.updated, "tries": tries(&ready_map, c) + 1})
                                 }
                             };
@@ -219,27 +224,26 @@ fn tries(ready_map: &state::Json, c: &github::Candidate) -> u64 {
         .unwrap_or(0)
 }
 
-/// Run `pr-state.sh` for one pull request and return its `task`, or `None` on failure.
-fn pr_task(script: &Path, url: &str) -> Option<String> {
+/// Run `pr-state.sh` for one pull request and return its `task`.
+fn pr_task(script: &Path, url: &str) -> Result<String, error::Error> {
+    let fail = |detail: String| error::Error::PrState {
+        url: url.to_string(),
+        detail,
+    };
     let out = Command::new("bash")
         .arg(script)
         .arg(url)
-        .stderr(Stdio::null())
         .output()
-        .ok()?;
+        .map_err(|e| fail(format!("could not run bash: {e}")))?;
     if !out.status.success() {
-        return None;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stderr = stderr.split_whitespace().collect::<Vec<_>>().join(" ");
+        return Err(fail(format!("{}: {stderr}", out.status)));
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    if text.trim().is_empty() {
-        return Some(String::new());
+    let parsed: Value = serde_json::from_slice(&out.stdout)
+        .map_err(|e| fail(format!("output is not JSON: {e}")))?;
+    match parsed.get("task").and_then(Value::as_str) {
+        Some(task) if !task.is_empty() => Ok(task.to_string()),
+        _ => Err(fail("output has no task".into())),
     }
-    let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
-        return Some(String::new());
-    };
-    Some(match parsed.get("task") {
-        Some(Value::String(s)) => s.clone(),
-        Some(v) => v.to_string(),
-        None => "null".into(),
-    })
 }

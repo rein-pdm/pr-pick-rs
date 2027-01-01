@@ -37,6 +37,7 @@ echo "start $1" >> "$EVENTS_FILE"
 sleep 0.05
 echo "end $1" >> "$EVENTS_FILE"
 if grep -qxF "$1" "$FAILED_FILE"; then
+  printf 'line one\nline two\n' >&2
   exit 1
 fi
 if grep -qxF "$1" "$READY_FILE"; then
@@ -952,4 +953,70 @@ fn failed_repository_reports_its_error_and_starts_no_later_chunk() {
 
 fn fx_empty() -> Fixture {
     Fixture::new(&[])
+}
+
+#[test]
+fn failed_pr_state_is_reported_on_one_line() {
+    let sb = Sandbox::new();
+    Fixture::new(&[st(1, "reviewed:1")])
+        .urls(&[old(1)])
+        .failed(&[url(1)])
+        .write(&sb);
+    let out = run(&sb, &["o"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "stderr: {err}");
+    assert_eq!(err.lines().count(), 1, "stderr: {err}");
+    assert!(
+        err.contains(&url(1)) && err.contains("E_PR_STATE): exit status: 1: line one line two"),
+        "stderr: {err}"
+    );
+}
+
+#[test]
+fn unusable_pr_state_output_is_reported() {
+    for (body, want) in [
+        ("true", "output is not JSON"),
+        ("echo nope", "output is not JSON"),
+        ("echo '{}'", "output has no task"),
+    ] {
+        let sb = Sandbox::new();
+        write_exec(
+            &sb.dir.join("bin/pr-state.sh"),
+            &format!("#!/bin/sh\n{body}\n"),
+        );
+        Fixture::new(&[st(1, "reviewed:1")])
+            .urls(&[old(1)])
+            .write(&sb);
+        let out = run(&sb, &["o"]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "stderr: {err}");
+        assert!(err.contains(want), "{body}: {err}");
+    }
+}
+
+#[test]
+fn unreadable_run_file_fails_the_run() {
+    let sb = Sandbox::new();
+    Fixture::new(&[]).write(&sb);
+    // A folder where the run file should be: it exists, but it is not readable as text.
+    fs::create_dir(sb.dir.join("state/run")).unwrap();
+    let out = run(&sb, &["o"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr: {err}");
+    assert!(
+        err.contains("state/run") && err.contains("E_IO"),
+        "stderr: {err}"
+    );
+}
+
+#[test]
+fn non_utf8_argument_is_a_bad_target() {
+    use std::os::unix::ffi::OsStrExt;
+    let out = Command::new(env!("CARGO_BIN_EXE_pr-pick-rs"))
+        .arg(std::ffi::OsStr::from_bytes(b"o\xff"))
+        .output()
+        .unwrap();
+    // A panic would exit 101.
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("E_BAD_TARGET"));
 }

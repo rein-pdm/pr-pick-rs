@@ -14,7 +14,8 @@ It prints JSON with `pr`, `pass`, `retry` and `none`. Exit codes: `2` for no
 arguments, `1` for a bad target or a failed `gh` call.
 
 It needs the GitHub CLI (`gh`) on `PATH`, and `bash` for the pr-handling
-`pr-state.sh` script.
+`pr-state.sh` script. A failed `pr-state.sh` check prints one line on stderr and
+the run continues.
 
 ## State
 

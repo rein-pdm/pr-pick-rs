@@ -9,6 +9,10 @@ pub enum Error {
         "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PR_STATE_SH, the merge-ready checks were skipped (E_NO_PR_STATE_HOME)"
     )]
     NoPrStateHome,
+    #[error(
+        "pr-pick-rs: pr-state.sh failed for {url}, it is not merge-ready in this run, fix the cause or set REIN_PR_STATE_SH (E_PR_STATE): {detail}"
+    )]
+    PrState { url: String, detail: String },
     #[error("pr-pick-rs: {0}")]
     Shared(Shared),
     #[error("pr-pick-rs: could not encode the state as JSON, report this bug (E_JSON): {source}")]
@@ -40,6 +44,7 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Error::NoPrStateHome => "E_NO_PR_STATE_HOME",
+            Error::PrState { .. } => "E_PR_STATE",
             Error::Shared(error) => error.code(),
             Error::Json { .. } => "E_JSON",
             Error::NotString { .. } => "E_STATE_NOT_STRING",
@@ -127,7 +132,11 @@ mod tests {
                 "pr-pick-rs: HOME is not set or is empty, set HOME or REIN_PR_STATE_SH, the merge-ready checks were skipped (E_NO_PR_STATE_HOME)".to_string(),
             ),
         ];
-        for (err, code, line) in cases {
+        for (err, code, line) in cases.into_iter().chain([(
+            Error::PrState { url: "/u".into(), detail: "d".into() },
+            "E_PR_STATE",
+            "pr-pick-rs: pr-state.sh failed for /u, it is not merge-ready in this run, fix the cause or set REIN_PR_STATE_SH (E_PR_STATE): d".to_string(),
+        )]) {
             assert_eq!(err.code(), code);
             assert_eq!(err.to_string(), line);
             assert!(
