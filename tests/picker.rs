@@ -245,7 +245,7 @@ fn gh_exit_line(target: &str) -> String {
 /// The line of `gh` output that is not JSON.
 fn gh_parse_line(target: &str) -> String {
     format!(
-        "pr-pick-rs: gh output for {target} is not the expected pull request list JSON, update gh and run again (E_GH_PARSE): line 1 column 2"
+        "pr-pick-rs: gh output for {target} is not the expected pull request list JSON, update gh and run again (E_GH_PARSE): invalid JSON syntax at line 1 column 2"
     )
 }
 
@@ -445,7 +445,7 @@ fn bad_target_fails_with_no_stdout() {
         assert_fails(
             &out,
             &format!(
-                "pr-pick-rs: bad target {bad:?}, use owner, owner/repo or a GitHub URL (E_BAD_TARGET)"
+                "pr-pick-rs: target {bad:?} is not an owner, owner/repo or GitHub URL, pass one of these forms (E_BAD_TARGET)"
             ),
         );
     }
@@ -563,8 +563,9 @@ fn state_entry_that_is_not_a_string_fails_with_no_stdout() {
     assert_fails(
         &out,
         &format!(
-            "pr-pick-rs: state of {} is not a string, fix or remove its entry in today's state file (E_STATE_NOT_STRING)",
-            url(1)
+            "pr-pick-rs: state of {} in {} is not a string, fix or remove its entry in that file (E_STATE_NOT_STRING)",
+            url(1),
+            path.display()
         ),
     );
 }
@@ -575,12 +576,14 @@ fn bad_pass_count_fails_with_no_stdout() {
     Fixture::new(&[st(1, "reviewed:x")])
         .urls(&[old(1)])
         .write(&sb);
+    let path = sb.dir.join("state").join(format!("{}.json", today()));
     let out = run(&sb, &["o"]);
     assert_fails(
         &out,
         &format!(
-            "pr-pick-rs: bad pass count in the state of {}, fix or remove its entry in today's state file (E_BAD_PASS): reviewed:x",
-            url(1)
+            "pr-pick-rs: bad pass count in the state of {} in {}, fix or remove its entry in that file (E_BAD_PASS): reviewed:x: invalid digit found in string",
+            url(1),
+            path.display()
         ),
     );
 }
