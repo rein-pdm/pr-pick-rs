@@ -16,7 +16,7 @@ use std::{
     thread,
 };
 
-/// Most `gh` and `pr-state.sh` calls that run at once.
+/// Most `gh` and `pr-state.sh` calls that run at once. One run also checks at most this many stale pull requests.
 const LIMIT: usize = 8;
 
 #[derive(Serialize)]
@@ -63,8 +63,13 @@ fn run(args: &[String]) -> Result<Output, String> {
 
     // One check per URL, even when two targets list it.
     let mut seen = HashSet::new();
-    let stale: Vec<&github::Candidate> =
-        reviewed.iter().copied().filter(|c| fresh_task(&ready_map, c).is_none() && seen.insert(c.url.as_str())).collect();
+    // shortcut: at most LIMIT checks per run, so a merge-ready pull request can wait for a later run; upgrade when runs must check all.
+    let stale: Vec<&github::Candidate> = reviewed
+        .iter()
+        .copied()
+        .filter(|c| fresh_task(&ready_map, c).is_none() && seen.insert(c.url.as_str()))
+        .take(LIMIT)
+        .collect();
     run_chunks(&stale, |c| pr_task(&pr_state, &c.url), |chunk, tasks| {
         let mut added = false;
         for (c, task) in chunk.iter().zip(tasks) {
